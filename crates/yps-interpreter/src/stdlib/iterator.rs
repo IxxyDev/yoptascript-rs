@@ -358,10 +358,7 @@ pub fn drain(
 ) -> Result<Vec<Value>, RuntimeError> {
     let mut out = Vec::new();
     loop {
-        let v = {
-            let mut state = borrow_iter_mut(rc, span)?;
-            next(interp, &mut state, span)?
-        };
+        let v = next_shared(interp, rc, span)?;
         match v {
             Some(val) => {
                 if out.len() >= MAX_MATERIALIZED_ELEMENTS {
@@ -375,6 +372,20 @@ pub fn drain(
             None => return Ok(out),
         }
     }
+}
+
+pub fn next_shared(
+    interp: &mut Interpreter,
+    rc: &Rc<RefCell<IteratorState>>,
+    span: Span,
+) -> Result<Option<Value>, RuntimeError> {
+    let mut state = borrow_iter_mut(rc, span)?;
+    next(interp, &mut state, span)
+}
+
+pub fn close_shared(interp: &mut Interpreter, rc: &Rc<RefCell<IteratorState>>, span: Span) -> Result<(), RuntimeError> {
+    let mut state = borrow_iter_mut(rc, span)?;
+    close(interp, &mut state, span)
 }
 
 pub fn close(interp: &mut Interpreter, state: &mut IteratorState, span: Span) -> Result<(), RuntimeError> {
@@ -393,7 +404,15 @@ pub fn close(interp: &mut Interpreter, state: &mut IteratorState, span: Span) ->
         IteratorState::Map { inner, .. }
         | IteratorState::Filter { inner, .. }
         | IteratorState::Take { inner, .. }
-        | IteratorState::Drop { inner, .. } => close(interp, inner, span),
+        | IteratorState::Drop { inner, .. } => {
+            let result = close(interp, inner, span);
+            *state = IteratorState::Done;
+            result
+        }
+        IteratorState::Concat { .. } => {
+            *state = IteratorState::Done;
+            Ok(())
+        }
         IteratorState::Protocol { iterator } => {
             let method = interp.host_member_get(iterator.clone(), "вернуть", span)?;
             if method.is_callable() {

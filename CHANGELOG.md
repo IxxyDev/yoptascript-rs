@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Property assignment (interpreter)** — the receiver and computed key are
+  evaluated before the right-hand side, including across an `await`. Numeric
+  object keys such as `о[-1.5]` refer to the same property as `о["-1.5"]`.
+- **Iterator closing** — breaking out of a loop over a `Карта` iterator under
+  `--vm` leaves its remaining entries available, while a mapped iterator stops.
+- **Generators** — the interpreter can now loop over a user-defined iterable
+  lazily across yields. Returning from a suspended generator closes active
+  iterators and runs nested finally blocks in order on both backends.
+
+### Testing
+
+- Added a repeatable diagnostic for the known VM bridge memory issue:
+  `cargo test -p yps-vm --test bridge_retention -- --ignored --nocapture`.
+  It measures live VM allocations after temporary callbacks or generators are
+  removed from a map and cycles are collected, against a no-crossing control.
+
 ## [1.18.0] - 2026-11-03
 
 ### Added

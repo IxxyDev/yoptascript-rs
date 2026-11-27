@@ -10,7 +10,7 @@ use crate::chunk::{ClassBlueprint, Constant, FnProto, MemberKind, Op};
 use crate::error::VmError;
 use crate::promise::{MacrotaskQueue, Microtask};
 use crate::value::{
-    CapKind, ClassDef, ClassMembers, Closure, GenState, Globals, MethodDef, ObjMap, PromiseState, Upvalue,
+    CapKind, ClassDef, ClassMembers, Closure, ForIter, GenState, Globals, MethodDef, ObjMap, PromiseState, Upvalue,
     UpvalueState, Value, abstract_eq, strict_eq, to_int32, to_uint32,
 };
 
@@ -624,27 +624,19 @@ impl Vm {
                 }
                 Op::ForIterInit => {
                     let src = self.pop();
-                    let handle = match src {
-                        Value::Generator(genrc) => {
-                            if genrc.borrow().closure.proto.is_async {
-                                return Err(VmError::new(
-                                    "Асинхронный генератор нельзя итерировать синхронно (используй 'го жди')",
-                                    span,
-                                ));
-                            }
-                            crate::value::ForIter::Generator(genrc)
-                        }
-                        Value::Host(iterator @ yps_interpreter::value::Value::Iterator(_)) => {
-                            crate::value::ForIter::Host { iterator, done: false }
-                        }
+                    let rc = match src {
+                        Value::Generator(_)
+                        | Value::ForIter(_)
+                        | Value::Host(yps_interpreter::value::Value::Iterator(_)) => Self::sync_iterator(src, span)?,
                         other => match self.user_iterator(&other, span)? {
-                            Some(iterator) => crate::value::ForIter::User { iterator, is_async: false, done: false },
-                            None => {
-                                crate::value::ForIter::Values { values: self.iterate_values(&other, span)?, index: 0 }
-                            }
+                            Some(iterator) => Self::sync_iterator(iterator, span)?,
+                            None => Rc::new(RefCell::new(ForIter::Values {
+                                values: self.iterate_values(&other, span)?,
+                                index: 0,
+                            })),
                         },
                     };
-                    self.stack.push(Value::ForIter(Rc::new(RefCell::new(handle))));
+                    self.stack.push(Value::ForIter(rc));
                 }
                 Op::AsyncForIterInit => {
                     let src = self.pop();
@@ -1680,6 +1672,9 @@ impl Vm {
     }
 
     fn close_for_iter(&mut self, rc: &Rc<RefCell<crate::value::ForIter>>, span: Span) -> Result<(), VmError> {
+        if matches!(*rc.borrow(), ForIter::Values { .. }) {
+            return Ok(());
+        }
         let handle =
             std::mem::replace(&mut *rc.borrow_mut(), crate::value::ForIter::Values { values: Vec::new(), index: 0 });
         match handle {
@@ -1702,7 +1697,7 @@ impl Vm {
             }
             crate::value::ForIter::Host { iterator, done } => {
                 if !done {
-                    crate::bridge::call_host_method(self, &iterator, "вернуть", Vec::new(), span)?;
+                    crate::bridge::close_host_iterator(self, &iterator, span)?;
                 }
             }
         }
@@ -1731,8 +1726,9 @@ impl Vm {
             if done {
                 return Ok(None);
             }
-            let next_fn = self.get_property(&iterator, "следующий", span)?;
-            let result = self.call_value(next_fn, Some(iterator), &[], span);
+            let result = self
+                .get_property(&iterator, "следующий", span)
+                .and_then(|next_fn| self.call_value(next_fn, Some(iterator), &[], span));
             let result = match (result, is_async) {
                 (Ok(result), true) => self.do_await(result, span),
                 (result, _) => result,
@@ -2094,11 +2090,9 @@ impl Vm {
                 Ok(Step::YieldDelegate(it)) => return Ok(GenRun::Delegate(it)),
                 Ok(Step::Throw(value, thrown_at)) => {
                     if let Some(ret) = as_return_token(&value) {
-                        self.close_upvalues(0);
-                        self.frames.clear();
-                        self.stack.clear();
-                        self.handlers.clear();
-                        return Ok(GenRun::Done(ret));
+                        if let Some(step) = self.gen_unwind_return(ret, thrown_at) {
+                            return Ok(step);
+                        }
                     } else if let Some(step) = self.gen_unwind_throw(value, thrown_at)? {
                         return Ok(step);
                     }
@@ -2120,7 +2114,7 @@ impl Vm {
         match std::mem::replace(pending, PendingInject::None) {
             PendingInject::None => Ok(None),
             PendingInject::Throw(v) => Ok(self.gen_unwind_throw(v, span)?),
-            PendingInject::Return(v) => Ok(self.gen_unwind_return(v, span)?),
+            PendingInject::Return(v) => Ok(self.gen_unwind_return(v, span)),
         }
     }
 
@@ -2132,24 +2126,54 @@ impl Vm {
             self.enter_handler(&handler, value, thrown_at);
             return Ok(None);
         }
-        Ok(Some(GenRun::Threw(value)))
+        self.stack.push(value);
+        for iterator in self.for_iters_in(0, self.stack.len()) {
+            let _ = self.close_for_iter(&iterator, thrown_at);
+        }
+        Ok(Some(GenRun::Threw(self.pop())))
     }
 
-    fn gen_unwind_return(&mut self, value: Value, span: Span) -> Result<Option<GenRun>, VmError> {
-        while let Some(handler) = self.handlers.last() {
-            if !handler.is_finally {
-                self.handlers.pop();
+    fn gen_unwind_return(&mut self, value: Value, span: Span) -> Option<GenRun> {
+        // Keep the return value live while iterator hooks execute user code.
+        self.stack.push(value);
+        loop {
+            let handler = self.handlers.pop();
+            if handler.as_ref().is_some_and(|h| h.frame_len > self.frames.len()) {
                 continue;
             }
-            let handler = self.handlers.pop().unwrap();
-            if handler.frame_len > self.frames.len() {
+            let cutoff = handler.as_ref().map_or(0, |h| h.stack_len);
+            let mut thrown_at = None;
+            for iterator in self.for_iters_in(cutoff, self.stack.len()) {
+                if let Err(error) = self.close_for_iter(&iterator, span)
+                    && thrown_at.is_none()
+                {
+                    thrown_at = Some(error.span);
+                    let thrown = error.thrown.as_deref().cloned().unwrap_or_else(|| self.error_to_value(error));
+                    self.stack.push(thrown);
+                }
+            }
+            if let Some(handler) = handler {
+                if let Some(thrown_at) = thrown_at {
+                    let thrown = self.pop();
+                    self.pop();
+                    self.enter_handler(&handler, thrown, thrown_at);
+                    return None;
+                }
+                if handler.is_finally {
+                    let result = self.pop();
+                    let token = self.make_return_token(result);
+                    self.enter_handler(&handler, token, span);
+                    return None;
+                }
+                // A return skips catch unless an iterator hook threw.
                 continue;
             }
-            let token = self.make_return_token(value);
-            self.enter_handler(&handler, token, span);
-            return Ok(None);
+            let value = self.pop();
+            self.close_upvalues(0);
+            self.frames.clear();
+            self.stack.clear();
+            return Some(if thrown_at.is_some() { GenRun::Threw(value) } else { GenRun::Done(value) });
         }
-        Ok(Some(GenRun::Done(value)))
     }
 
     fn make_return_token(&self, value: Value) -> Value {
@@ -2199,8 +2223,28 @@ impl Vm {
         let Some(iterator) = self.user_iterator(src, span)? else {
             return Ok(None);
         };
-        let rc = Rc::new(RefCell::new(crate::value::ForIter::User { iterator, is_async: false, done: false }));
+        let rc = Self::sync_iterator(iterator, span)?;
         self.drain_for_iter(&rc, span).map(Some)
+    }
+
+    fn sync_iterator(iterator: Value, span: Span) -> Result<Rc<RefCell<ForIter>>, VmError> {
+        let handle = match iterator {
+            Value::Generator(genrc) => {
+                if genrc.borrow().closure.proto.is_async {
+                    return Err(VmError::new(
+                        "Асинхронный генератор нельзя итерировать синхронно (используй 'го жди')",
+                        span,
+                    ));
+                }
+                ForIter::Generator(genrc)
+            }
+            Value::ForIter(rc) => return Ok(rc),
+            Value::Host(iterator @ yps_interpreter::value::Value::Iterator(_)) => {
+                ForIter::Host { iterator, done: false }
+            }
+            iterator => ForIter::User { iterator, is_async: false, done: false },
+        };
+        Ok(Rc::new(RefCell::new(handle)))
     }
 
     fn begin_delegate(&mut self, genrc: &Rc<RefCell<GenState>>, iterable: Value, span: Span) -> Result<(), VmError> {

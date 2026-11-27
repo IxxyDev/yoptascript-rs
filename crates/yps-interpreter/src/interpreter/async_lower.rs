@@ -644,6 +644,24 @@ impl Lowerer {
         }
     }
 
+    fn assignment_target(&mut self, lhs: &Expr, out: &mut Vec<Stmt>) -> Expr {
+        // Preserve the reference, not its current value, across suspension.
+        let mut capture = |expr: &Expr| {
+            let value = self.expr(expr, out);
+            Box::new(self.bind(value, expr.span(), out))
+        };
+        match lhs {
+            Expr::Member { object, property, span } => {
+                Expr::Member { object: capture(object), property: property.clone(), span: *span }
+            }
+            Expr::Index { object, index, span } => {
+                Expr::Index { object: capture(object), index: capture(index), span: *span }
+            }
+            Expr::Grouping { expr, .. } => self.assignment_target(expr, out),
+            _ => lhs.clone(),
+        }
+    }
+
     fn binary(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr, span: Span, out: &mut Vec<Stmt>) -> Expr {
         if is_short_circuit(op) && has_await(rhs) {
             let head = self.expr(lhs, out);
@@ -664,8 +682,9 @@ impl Lowerer {
             return Expr::Identifier(slot);
         }
         if matches!(op, BinaryOp::Assign) {
+            let lhs = self.assignment_target(lhs, out);
             let rhs = self.expr(rhs, out);
-            return Expr::Binary { op, lhs: Box::new(lhs.clone()), rhs: Box::new(rhs), span };
+            return Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs), span };
         }
         if let Some(base) = compound_base(op)
             && has_await(rhs)

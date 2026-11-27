@@ -14,8 +14,7 @@ use super::{AccessSegment, ControlFlow, Interpreter};
 
 impl Interpreter {
     pub(super) fn eval_assignment(&mut self, lhs: &Expr, rhs: &Expr, span: Span) -> Result<Value, RuntimeError> {
-        let val = self.eval_expr(rhs)?;
-        self.assign_to_target(lhs, val, span)
+        self.assign_with(lhs, span, |interp| interp.eval_expr(rhs))
     }
 
     pub(super) fn eval_compound_assignment(
@@ -78,34 +77,37 @@ impl Interpreter {
         self.assign_to_target(lhs, right, span)
     }
 
-    pub(super) fn assign_to_target(&mut self, target: &Expr, value: Value, span: Span) -> Result<Value, RuntimeError> {
+    fn assign_to_target(&mut self, target: &Expr, value: Value, span: Span) -> Result<Value, RuntimeError> {
+        self.assign_with(target, span, |_| Ok(value))
+    }
+
+    fn assign_with(
+        &mut self,
+        target: &Expr,
+        span: Span,
+        rhs: impl FnOnce(&mut Self) -> Result<Value, RuntimeError>,
+    ) -> Result<Value, RuntimeError> {
         match target {
-            Expr::Identifier(ident) => {
-                self.set_variable_at(ident, value.clone(), span)?;
-                Ok(value)
-            }
+            Expr::Grouping { expr, .. } => return self.assign_with(expr, span, rhs),
             Expr::Member { object, property, .. } => {
-                let obj_val = self.eval_expr(object)?;
-                self.assign_member(obj_val, object, property, value, span)
+                let obj = self.eval_expr(object)?;
+                let value = rhs(self)?;
+                return self.assign_member(obj, object, property, value, span);
             }
             Expr::Index { object, index, .. } => {
                 let obj = self.eval_expr(object)?;
-                if let Some((ptarget, handler)) = obj.proxy_parts() {
-                    let key = self.eval_expr(index)?.to_string();
-                    self.proxy_set(&ptarget, &handler, &key, value.clone(), obj, span)?;
-                    return Ok(value);
-                }
-                let idx = self.eval_expr(index)?;
-                if matches!(obj, Value::Object(_)) && !matches!(idx, Value::Number(_)) {
-                    let key = super::coercion::property_key(&idx);
-                    if let Some(result) = self.try_call_setter(&obj, &key, value.clone(), span)? {
-                        return Ok(result);
-                    }
-                    if self.inherited_data_is_frozen(&obj, &key) {
-                        return Ok(value);
-                    }
-                }
-                Self::set_at_path(obj, &[AccessSegment::Index(idx)], value.clone(), span)?;
+                let key = self.eval_expr(index)?;
+                let value = rhs(self)?;
+                self.store_index_place(obj, key, value.clone(), span)?;
+                return Ok(value);
+            }
+            _ => {}
+        }
+
+        let value = rhs(self)?;
+        match target {
+            Expr::Identifier(ident) => {
+                self.set_variable_at(ident, value.clone(), span)?;
                 Ok(value)
             }
             Expr::Literal(Literal::Array { elements, .. }) => {
@@ -116,7 +118,6 @@ impl Interpreter {
                 self.destructure_assign_object(entries, value.clone(), span)?;
                 Ok(value)
             }
-            Expr::Grouping { expr, .. } => self.assign_to_target(expr, value, span),
             _ => Err(RuntimeError::new("Левая сторона присваивания должна быть переменной", span)),
         }
     }
@@ -429,6 +430,17 @@ impl Interpreter {
         if let Some((target, handler)) = obj.proxy_parts() {
             return self.proxy_set(&target, &handler, &key.to_string(), value, obj, span);
         }
+        if matches!(obj, Value::Object(_)) {
+            let property = super::coercion::property_key(&key);
+            if self.try_call_setter(&obj, &property, value.clone(), span)?.is_some()
+                || self.inherited_data_is_frozen(&obj, &property)
+            {
+                return Ok(());
+            }
+            if matches!(key, Value::Number(_) | Value::String(_) | Value::Symbol { .. }) {
+                return Self::set_at_path(obj, &[AccessSegment::Member(property)], value, span);
+            }
+        }
         Self::set_at_path(obj, &[AccessSegment::Index(key)], value, span)
     }
 
@@ -481,24 +493,6 @@ impl Interpreter {
                     Self::descend_set(child, &path[1..], value, span)
                 }
             }
-            (AccessSegment::Index(Value::String(key)), Value::Object(map)) => {
-                if is_last {
-                    if !map.borrow().can_write_key(key) {
-                        return Ok(());
-                    }
-                    map.try_borrow_mut()
-                        .map_err(|_| RuntimeError::new("Внутренняя реентрантная мутация объекта", span))?
-                        .insert(key.to_string(), value);
-                    Ok(())
-                } else {
-                    let child = map
-                        .borrow()
-                        .get(key.as_ref())
-                        .cloned()
-                        .ok_or_else(|| RuntimeError::new(format!("Ключ '{key}' не найден в объекте"), span))?;
-                    Self::descend_set(child, &path[1..], value, span)
-                }
-            }
             (AccessSegment::Member(prop), Value::Object(map)) => {
                 if is_last {
                     if !map.borrow().can_write_key(prop) {
@@ -513,21 +507,6 @@ impl Interpreter {
                         map.borrow().get(prop).cloned().ok_or_else(|| {
                             RuntimeError::new(format!("Свойство '{prop}' не найдено в объекте"), span)
                         })?;
-                    Self::descend_set(child, &path[1..], value, span)
-                }
-            }
-            (AccessSegment::Index(Value::Symbol { id, .. }), Value::Object(map)) => {
-                let key = crate::symbols::symbol_key(*id);
-                if is_last {
-                    if !map.borrow().can_write_key(&key) {
-                        return Ok(());
-                    }
-                    map.try_borrow_mut()
-                        .map_err(|_| RuntimeError::new("Внутренняя реентрантная мутация объекта", span))?
-                        .insert(key, value);
-                    Ok(())
-                } else {
-                    let child = map.borrow().get(&key).cloned().unwrap_or(Value::Undefined);
                     Self::descend_set(child, &path[1..], value, span)
                 }
             }

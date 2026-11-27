@@ -688,6 +688,15 @@ pub fn host_iterate(vm: &mut Vm, receiver: &IValue, span: Span) -> Result<Vec<Va
     })
 }
 
+pub fn close_host_iterator(vm: &mut Vm, receiver: &IValue, span: Span) -> Result<(), VmError> {
+    let IValue::Iterator(rc) = receiver else {
+        unreachable!("close_host_iterator called on a non-iterator");
+    };
+    with_receiver(vm, receiver, span, |interp| {
+        yps_interpreter::stdlib::iterator::close_shared(interp, rc, span).map_err(map_err)
+    })
+}
+
 #[must_use]
 pub fn is_host_callback(name: &str) -> bool {
     yps_interpreter::host_callback::is_host_callback(name)

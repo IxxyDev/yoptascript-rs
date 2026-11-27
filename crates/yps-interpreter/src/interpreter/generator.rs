@@ -295,19 +295,31 @@ fn pump(interp: &mut Interpreter, g: &mut GenState, span: Span) -> Result<GenSte
                 let variable = variable.clone();
                 let iter_rc = iter.clone();
                 let body_rc = body.clone();
-                let next_val = {
-                    let mut state = iter_rc.borrow_mut();
-                    crate::stdlib::iterator::next(interp, &mut state, span)?
-                };
+                let next_val = crate::stdlib::iterator::next_shared(interp, &iter_rc, span);
                 match next_val {
-                    Some(v) => {
+                    Ok(Some(v)) => {
                         interp.env.fork_current();
-                        interp.destructure_pattern(&variable, v, false, span)?;
+                        if let Err(e) = interp.destructure_pattern(&variable, v, false, span) {
+                            g.frames.pop();
+                            let _ = crate::stdlib::iterator::close_shared(interp, &iter_rc, span);
+                            interp.env.pop_scope();
+                            if let Some(step) = route_throw(interp, g, e, span)? {
+                                return Ok(step);
+                            }
+                            continue;
+                        }
                         push_body(interp, g, &body_rc);
                     }
-                    None => {
+                    Ok(None) => {
                         g.frames.pop();
                         interp.env.pop_scope();
+                    }
+                    Err(e) => {
+                        g.frames.pop();
+                        interp.env.pop_scope();
+                        if let Some(step) = route_throw(interp, g, e, span)? {
+                            return Ok(step);
+                        }
                     }
                 }
             }
@@ -431,8 +443,10 @@ fn pump(interp: &mut Interpreter, g: &mut GenState, span: Span) -> Result<GenSte
                         }
                     }
                     TryState::FinallyAfterReturn(v) => {
-                        g.frames.clear();
-                        return Ok(GenStep::Done(v));
+                        g.frames.pop();
+                        if let Some(step) = unwind(interp, g, Unwind::Return(v), span)? {
+                            return Ok(step);
+                        }
                     }
                     TryState::FinallyAfterBreak(label) => {
                         g.frames.pop();
@@ -651,7 +665,10 @@ fn step_block_stmt(
         }
         Stmt::ForOf { variable, iterable, body, span: fs, .. } => {
             let val = interp.eval_expr(iterable)?;
-            let iter_rc = value_to_iterator(val, *fs)?;
+            let iter_rc = match interp.for_of_iterator(&val, *fs)? {
+                Some(iter) => iter,
+                None => value_to_iterator(val, *fs)?,
+            };
             interp.env.push_scope();
             g.frames.push(GenFrame::ForIter {
                 variable: variable.clone(),
@@ -956,21 +973,24 @@ fn unwind(
                     continue;
                 }
             },
-            GenFrame::ForIter { label, .. } => match &kind {
-                Unwind::Break(want) if targets(label, want) => {
-                    g.frames.pop();
-                    interp.env.pop_scope();
+            GenFrame::ForIter { iter, label, .. } => {
+                if matches!(&kind, Unwind::Continue(want) if targets(label, want)) {
                     return Ok(None);
                 }
-                Unwind::Continue(want) if targets(label, want) => {
+                let stop = matches!(&kind, Unwind::Break(want) if targets(label, want));
+                let iter = Rc::clone(iter);
+                g.frames.pop();
+                let closed = crate::stdlib::iterator::close_shared(interp, &iter, span);
+                interp.env.pop_scope();
+                if let Err(e) = closed
+                    && !matches!(&kind, Unwind::Throw(_))
+                {
+                    return route_throw(interp, g, e, span);
+                }
+                if stop {
                     return Ok(None);
                 }
-                _ => {
-                    g.frames.pop();
-                    interp.env.pop_scope();
-                    continue;
-                }
-            },
+            }
             GenFrame::ForAwait { aiter, phase, label, .. } => {
                 if matches!(&kind, Unwind::Continue(want) if targets(label, want)) {
                     *phase = LoopPhase::CheckCond;

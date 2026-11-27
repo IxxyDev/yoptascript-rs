@@ -507,51 +507,35 @@ impl Interpreter {
         if is_await && let Some(aiter) = self.get_async_iterator(&val, span)? {
             return self.exec_for_await_loop(&aiter, variable, body, span, label);
         }
-        let val = match self.get_user_iterator(&val, span)? {
-            Some(iterator) => {
-                Value::Iterator(Rc::new(std::cell::RefCell::new(crate::value::IteratorState::Protocol { iterator })))
-            }
-            None => val,
-        };
-        if let Value::Iterator(rc) = val {
+        if let Some(rc) = self.for_of_iterator(&val, span)? {
             return self.in_scope(span.start, |interp| {
                 loop {
-                    let next_val = {
-                        let mut state = rc.borrow_mut();
-                        crate::stdlib::iterator::next(interp, &mut state, span)?
-                    };
-                    let item = match next_val {
+                    let item = match crate::stdlib::iterator::next_shared(interp, &rc, span)? {
                         Some(v) => v,
                         None => break,
                     };
                     let item = if is_await { interp.do_await(item, span)? } else { item };
                     interp.env.fork_current();
                     if let Err(e) = interp.destructure_pattern(variable, item, false, span) {
-                        let mut state = rc.borrow_mut();
-                        let _ = crate::stdlib::iterator::close(interp, &mut state, span);
+                        let _ = crate::stdlib::iterator::close_shared(interp, &rc, span);
                         return Err(e);
                     }
                     let cf = match interp.exec_stmt(body) {
                         Ok(cf) => cf,
                         Err(e) => {
-                            let mut state = rc.borrow_mut();
-                            let _ = crate::stdlib::iterator::close(interp, &mut state, span);
+                            let _ = crate::stdlib::iterator::close_shared(interp, &rc, span);
                             return Err(e);
                         }
                     };
                     if let Some(cf) = cf {
                         match cf.for_loop(label.as_deref()) {
                             LoopOp::Break => {
-                                let mut state = rc.borrow_mut();
-                                crate::stdlib::iterator::close(interp, &mut state, span)?;
+                                crate::stdlib::iterator::close_shared(interp, &rc, span)?;
                                 break;
                             }
                             LoopOp::Continue => continue,
                             LoopOp::Exit(cf) => {
-                                let closed = {
-                                    let mut state = rc.borrow_mut();
-                                    crate::stdlib::iterator::close(interp, &mut state, span)
-                                };
+                                let closed = crate::stdlib::iterator::close_shared(interp, &rc, span);
                                 if !matches!(cf, ControlFlow::Throw(..)) {
                                     closed?;
                                 }

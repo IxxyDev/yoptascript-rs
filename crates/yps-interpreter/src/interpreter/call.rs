@@ -278,11 +278,8 @@ impl Interpreter {
                 }
                 self.eval_member(obj.clone(), key, span)
             }
-            (Value::Object(map), Value::Number(n)) => {
-                Ok(map.borrow().get(&(*n as usize).to_string()).cloned().unwrap_or(Value::Undefined))
-            }
-            (Value::Object(map), Value::Symbol { id, .. }) => {
-                let key = crate::symbols::symbol_key(*id);
+            (Value::Object(map), Value::Number(_) | Value::Symbol { .. }) => {
+                let key = super::coercion::property_key(&index);
                 if let Some(value) = map.borrow().get(&key) {
                     return Ok(value.clone());
                 }

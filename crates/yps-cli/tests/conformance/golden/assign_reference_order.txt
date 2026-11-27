@@ -1,0 +1,4 @@
+бз 42 undefined
+бкз 42 undefined
+б! ошибка
+бкз 42 undefined

@@ -1,7 +1,7 @@
 use yps_lexer::Span;
 
 use crate::error::RuntimeError;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use crate::value::{IteratorState, Value};
 
@@ -71,6 +71,20 @@ impl Interpreter {
         }
         let iterator_obj = self.call_value_with_this(method, Some(val.clone()), span)?;
         Ok(Some(iterator_obj))
+    }
+
+    pub(super) fn for_of_iterator(
+        &mut self,
+        val: &Value,
+        span: Span,
+    ) -> Result<Option<Rc<RefCell<IteratorState>>>, RuntimeError> {
+        if let Value::Iterator(rc) = val {
+            return Ok(Some(Rc::clone(rc)));
+        }
+        Ok(self.get_user_iterator(val, span)?.map(|iterator| match iterator {
+            Value::Iterator(rc) => rc,
+            iterator => Rc::new(RefCell::new(IteratorState::Protocol { iterator })),
+        }))
     }
 
     pub(super) fn get_async_iterator(&mut self, val: &Value, span: Span) -> Result<Option<Value>, RuntimeError> {
