@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lazily across yields. Returning from a suspended generator closes active
   iterators and runs nested finally blocks in order on both backends.
 
+### Security
+
+- Updated the language server's transitive `url` dependency to 2.5.9 to
+  address [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html).
+
 ### Testing
 
 - Added a repeatable diagnostic for the known VM bridge memory issue:
