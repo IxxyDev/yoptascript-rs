@@ -193,7 +193,10 @@ fn stringify_into(
                     continue;
                 }
                 let val = hooks.prepare(v, k, val.clone(), span)?;
-                if matches!(val, Value::Function(_) | Value::BuiltinFunction(_) | Value::Undefined) {
+                if matches!(
+                    val,
+                    Value::Function(_) | Value::BuiltinFunction(_) | Value::HostCallback(_) | Value::Undefined
+                ) {
                     continue;
                 }
                 if !first {
@@ -222,6 +225,7 @@ fn stringify_into(
         }
         Value::Function(_)
         | Value::BuiltinFunction(_)
+        | Value::HostCallback(_)
         | Value::BoundMethod { .. }
         | Value::Class(_)
         | Value::WeakClass(_) => {

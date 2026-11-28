@@ -30,6 +30,7 @@ impl Default for AbortState {
 use yps_parser::ast::{Block, Expr, Param, Pattern, Stmt};
 
 use crate::environment::{EnvFrame, Environment};
+use crate::host_callback::HostCallback;
 
 #[derive(Debug, Clone)]
 pub enum IteratorState {
@@ -601,6 +602,7 @@ pub enum Value {
     Set(Rc<RefCell<SetStore>>),
     Function(Rc<FunctionData>),
     BuiltinFunction(String),
+    HostCallback(Rc<dyn HostCallback>),
     BoundMethod { receiver: Box<Value>, method: Rc<str> },
     Class(Rc<ClassDef>),
     WeakClass(Weak<ClassDef>),
@@ -742,6 +744,7 @@ impl Value {
             Value::Null => "объект",
             Value::Function(_)
             | Value::BuiltinFunction(_)
+            | Value::HostCallback(_)
             | Value::BoundMethod { .. }
             | Value::PromiseCapability { .. }
             | Value::PromiseThenHandler(_)
@@ -781,6 +784,7 @@ impl Value {
             self,
             Value::Function(_)
                 | Value::BuiltinFunction(_)
+                | Value::HostCallback(_)
                 | Value::BoundMethod { .. }
                 | Value::PromiseCapability { .. }
                 | Value::PromiseThenHandler(_)
@@ -805,6 +809,7 @@ impl Value {
             Value::Set(_) => "набор",
             Value::Function(_)
             | Value::BuiltinFunction(_)
+            | Value::HostCallback(_)
             | Value::BoundMethod { .. }
             | Value::PromiseCapability { .. }
             | Value::PromiseThenHandler(_)
@@ -859,6 +864,7 @@ impl fmt::Debug for Value {
                 write!(f, "Function {{ name: {:?}, params: {param_names:?}, .. }}", func.name)
             }
             Value::BuiltinFunction(name) => write!(f, "BuiltinFunction({name:?})"),
+            Value::HostCallback(_) => write!(f, "HostCallback(..)"),
             Value::BoundMethod { receiver, method } => {
                 write!(f, "BoundMethod({}::{method:?})", receiver.type_name())
             }
@@ -1037,6 +1043,7 @@ impl Value {
             Value::Function(func) if func.name.is_empty() => write!(f, "[анонимная функция]"),
             Value::Function(func) => write!(f, "[функция {}]", func.name),
             Value::BuiltinFunction(name) => write!(f, "[встроенная {name}]"),
+            Value::HostCallback(_) => write!(f, "[хост-функция]"),
             Value::BoundMethod { method, .. } => write!(f, "[метод {method}]"),
             Value::Class(cls) => write!(f, "[класс {}]", cls.name),
             Value::WeakClass(w) => match w.upgrade() {
@@ -1160,7 +1167,7 @@ impl PartialEq for MapKey {
 
 impl Eq for MapKey {}
 
-fn hash_rc_ptr<T, H: Hasher>(rc: &Rc<T>, state: &mut H) {
+fn hash_rc_ptr<T: ?Sized, H: Hasher>(rc: &Rc<T>, state: &mut H) {
     (Rc::as_ptr(rc) as *const () as usize).hash(state);
 }
 
@@ -1297,6 +1304,10 @@ impl Hash for MapKey {
                 25u8.hash(state);
                 name.hash(state);
             }
+            Value::HostCallback(rc) => {
+                31u8.hash(state);
+                hash_rc_ptr(rc, state);
+            }
             other => {
                 26u8.hash(state);
                 std::mem::discriminant(other).hash(state);
@@ -1318,6 +1329,7 @@ impl PartialEq for Value {
             (Value::Set(a), Value::Set(b)) => Rc::ptr_eq(a, b),
             (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b),
             (Value::BuiltinFunction(a), Value::BuiltinFunction(b)) => a == b,
+            (Value::HostCallback(a), Value::HostCallback(b)) => Rc::ptr_eq(a, b),
             (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
             (Value::WeakClass(a), Value::WeakClass(b)) => Weak::ptr_eq(a, b),
             (Value::Symbol { id: a, .. }, Value::Symbol { id: b, .. }) => a == b,

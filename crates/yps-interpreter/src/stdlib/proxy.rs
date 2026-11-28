@@ -44,6 +44,7 @@ fn is_object_like(v: &Value) -> bool {
             | Value::Array(_)
             | Value::Function(_)
             | Value::BuiltinFunction(_)
+            | Value::HostCallback(_)
             | Value::Class(_)
             | Value::Proxy { .. }
     )

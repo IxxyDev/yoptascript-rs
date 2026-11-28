@@ -50,6 +50,7 @@ impl Interpreter {
                     span,
                 )
             }
+            Value::HostCallback(callback) => callback.call(this, args, span),
             Value::BuiltinFunction(ref name) if crate::host_callback::is_host_callback(name) => {
                 crate::host_callback::set_call_this(this);
                 let result = self.call_function(func, args, span);

@@ -414,7 +414,7 @@ impl Interpreter {
         args: Vec<Value>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        if let Value::BuiltinFunction(_) = &class_val {
+        if matches!(class_val, Value::BuiltinFunction(_) | Value::HostCallback(_)) {
             return self.call_function(class_val, args, span);
         }
         if let Some((target, handler)) = class_val.proxy_parts() {

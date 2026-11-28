@@ -181,7 +181,7 @@ pub fn call(
                             None,
                         ));
                     }
-                    Value::Function(_) | Value::BuiltinFunction(_) => {
+                    Value::Function(_) | Value::BuiltinFunction(_) | Value::HostCallback(_) => {
                         let fn_val = args[1].clone();
                         let out = regexp::replace_with_fn(interp, &compiled, &s, fn_val, global, span)?;
                         return Ok((Value::String(out.into()), None));
@@ -223,7 +223,7 @@ pub fn call(
                             None,
                         ));
                     }
-                    Value::Function(_) | Value::BuiltinFunction(_) => {
+                    Value::Function(_) | Value::BuiltinFunction(_) | Value::HostCallback(_) => {
                         let fn_val = args[1].clone();
                         let out = regexp::replace_with_fn(interp, &compiled, &s, fn_val, true, span)?;
                         return Ok((Value::String(out.into()), None));

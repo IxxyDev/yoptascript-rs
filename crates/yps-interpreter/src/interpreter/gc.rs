@@ -156,6 +156,7 @@ impl Marker {
             | Value::String(_)
             | Value::Boolean(_)
             | Value::BuiltinFunction(_)
+            | Value::HostCallback(_)
             | Value::Symbol { .. }
             | Value::RegExp(_)
             | Value::Date(_)

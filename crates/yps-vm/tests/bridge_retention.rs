@@ -39,19 +39,88 @@ fn measure_bridge_retention() {
     }
 }
 
+#[test]
+fn deleted_map_callbacks_do_not_retain_captured_objects() {
+    let [control, direct, nested] = ["ноль", "колбэк", "{вызвать: колбэк}"].map(|stored| {
+        count_after_gc(format!(
+            r#"
+            йопта создать(н) {{
+                гыы данные = {{вложено: [н]}};
+                данные.себя = данные;
+                отвечаю () => данные.вложено[0];
+            }}
+            гыы м = Карта();
+            го (гыы и = 0; и < 1000; и++) {{
+                гыы колбэк = создать(и);
+                м.поставить(0, {stored});
+                м.удалить(0);
+            }}
+            вилкойвглаз (м.размер !== 0) {{ кидай "карта не пуста"; }}
+            "#
+        ))
+    });
+    assert_eq!([direct, nested], [control, control], "deleted callbacks, direct or nested, must not retain captures");
+}
+
+#[test]
+fn map_keeps_callbacks_callable_and_preserves_identity_across_gc() {
+    std::thread::spawn(|| {
+        let mut vm = Vm::new();
+        run(
+            &mut vm,
+            r#"
+            гыы м = Карта();
+            йопта сохранить(номер) {
+                гыы данные = {вложено: [номер]};
+                гыы колбэк = () => данные.вложено[0] + 1;
+                вилкойвглаз (номер === 41) {
+                    м.поставить("прямой", колбэк);
+                    м.поставить(колбэк, "тот же");
+                } иливжопураз {
+                    м.поставить("вложенный", {вызвать: колбэк});
+                }
+            }
+            сохранить(41);
+            сохранить(99);
+            "#,
+        );
+        vm.collect_cycles();
+        run(
+            &mut vm,
+            r#"
+            гыы колбэк = м.get("прямой");
+            вилкойвглаз (колбэк !== м.get("прямой") || м.get(колбэк) !== "тот же") {
+                кидай "изменилась идентичность колбэка";
+            }
+            вилкойвглаз (колбэк() !== 42) { кидай "потеряно захваченное значение"; }
+            гыы вложенный = м.get("вложенный").вызвать;
+            вилкойвглаз (вложенный !== м.get("вложенный").вызвать || вложенный() !== 100) {
+                кидай "потерян вложенный колбэк";
+            }
+            "#,
+        );
+    })
+    .join()
+    .unwrap();
+}
+
 fn count_after_gc(src: String) -> usize {
     // The bridge's caches are thread-local, so each sample needs a fresh thread.
     std::thread::spawn(move || {
-        let source = SourceFile::new("<bridge retention>".into(), src);
-        let (tokens, diagnostics) = Lexer::new(&source).tokenize();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let (program, diagnostics) = Parser::new(&tokens, &source).parse_program();
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let mut vm = Vm::new();
-        vm.run(compile_program(&program).unwrap()).unwrap();
+        run(&mut vm, &src);
         vm.collect_cycles();
         vm.live_objects()
     })
     .join()
     .unwrap()
+}
+
+fn run(vm: &mut Vm, src: &str) {
+    let source = SourceFile::new("<bridge retention>".into(), src.to_owned());
+    let (tokens, diagnostics) = Lexer::new(&source).tokenize();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let (program, diagnostics) = Parser::new(&tokens, &source).parse_program();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    vm.run(compile_program(&program).unwrap()).unwrap();
 }

@@ -69,6 +69,7 @@ impl Interpreter {
             return Err(RuntimeError::new("добавитьИнициализатор ожидает функцию", span));
         }
         match func {
+            Value::HostCallback(callback) => callback.call(None, args, span),
             Value::BuiltinFunction(name) => {
                 if let Some(res) = crate::host_callback::invoke(&name, args.clone(), span) {
                     return res;

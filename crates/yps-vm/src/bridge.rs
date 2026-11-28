@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::rc::Weak;
 
+use yps_interpreter::host_callback::HostCallback;
 use yps_interpreter::value::Value as IValue;
 use yps_lexer::Span;
 
@@ -92,8 +93,7 @@ thread_local! {
     static OPAQUE_STORES: RefCell<Vec<IValue>> = const { RefCell::new(Vec::new()) };
     static GENERATOR_BY_STORE: RefCell<HashMap<usize, Value>> = RefCell::new(HashMap::new());
     static CROSSING_DEPTH: Cell<usize> = const { Cell::new(0) };
-    static CALLBACK_BY_PTR: RefCell<HashMap<usize, String>> = RefCell::new(HashMap::new());
-    static VM_BY_CALLBACK: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
+    static CALLBACKS: RefCell<HashMap<usize, Weak<VmCallback>>> = RefCell::new(HashMap::new());
 }
 
 const STACK_RED_ZONE: usize = 256 * 1024;
@@ -182,6 +182,18 @@ fn vm_value_of_store(store: &IValue) -> Option<Value> {
     VM_BY_STORE.with(|m| m.borrow().get(&ptr).and_then(CacheKeepalive::upgrade))
 }
 
+fn prune_identity_cache(cache: &mut HashMap<usize, (CacheKeepalive, IValue)>) {
+    if ANCHORS.with(|anchors| !anchors.borrow().is_empty()) {
+        let held = stores_held_from_outside(cache);
+        ANCHORS.with(|anchors| anchors.borrow_mut().retain(|ptr, _| held.contains(ptr)));
+    }
+    // Dropping unused anchors can also release the last owner of a mirrored store.
+    cache.retain(|_, (k, _)| k.is_alive());
+    VM_BY_STORE.with(|m| m.borrow_mut().retain(|_, k| k.is_alive()));
+    SYNCED_AT.with(|m| m.borrow_mut().retain(|ptr, _| cache.contains_key(ptr)));
+    IDENTITY_CACHE_PRUNE_AT.with(|t| t.set(IDENTITY_CACHE_PRUNE_THRESHOLD.max(2 * cache.len())));
+}
+
 fn store_identity(ptr: usize, keepalive: CacheKeepalive, value: IValue) {
     if let Some(store) = store_ptr(&value) {
         let reverse = match &keepalive {
@@ -194,14 +206,7 @@ fn store_identity(ptr: usize, keepalive: CacheKeepalive, value: IValue) {
         let mut cache = c.borrow_mut();
         let prune_at = IDENTITY_CACHE_PRUNE_AT.with(|t| t.get());
         if cache.len() >= prune_at {
-            cache.retain(|_, (k, _)| k.is_alive());
-            VM_BY_STORE.with(|m| m.borrow_mut().retain(|_, k| k.is_alive()));
-            SYNCED_AT.with(|m| m.borrow_mut().retain(|ptr, _| cache.contains_key(ptr)));
-            let held = stores_held_from_outside(&cache);
-            ANCHORS.with(|a| a.borrow_mut().retain(|ptr, _| held.contains(ptr)));
-            let live = cache.len();
-            let new_threshold = std::cmp::max(IDENTITY_CACHE_PRUNE_THRESHOLD, 2 * live);
-            IDENTITY_CACHE_PRUNE_AT.with(|t| t.set(new_threshold));
+            prune_identity_cache(&mut cache);
         }
         cache.insert(ptr, (keepalive, value));
     });
@@ -434,9 +439,11 @@ fn write_back(entry: &mut Crossed) {
 }
 
 pub(crate) fn mark_bridge_roots(marker: &mut crate::gc::Marker) {
-    VM_BY_CALLBACK.with(|m| {
-        for value in m.borrow().values() {
-            marker.push_value(value);
+    // A discarded mirror can be the last host owner of a callback.
+    IDENTITY_CACHE.with(|cache| prune_identity_cache(&mut cache.borrow_mut()));
+    CALLBACKS.with(|callbacks| {
+        for callback in callbacks.borrow().values().filter_map(Weak::upgrade) {
+            marker.push_value(&callback.0);
         }
     });
     ANCHORS.with(|a| {
@@ -999,19 +1006,36 @@ fn generator_to_interp(generator: &Rc<RefCell<crate::value::GenState>>) -> IValu
     store
 }
 
-fn wrap_vm_callback(callee: Value) -> IValue {
-    let identity = match &callee {
-        Value::Function(closure) => Some(Rc::as_ptr(closure) as *const () as usize),
-        Value::Class(class) => Some(Rc::as_ptr(class) as *const () as usize),
-        _ => None,
-    };
-    if let Some(ptr) = identity
-        && let Some(marker) = CALLBACK_BY_PTR.with(|m| m.borrow().get(&ptr).cloned())
-    {
-        return IValue::BuiltinFunction(marker);
+struct VmCallback(Value);
+
+impl VmCallback {
+    fn identity(callee: &Value) -> Option<usize> {
+        match callee {
+            Value::Function(closure) => Some(Rc::as_ptr(closure) as usize),
+            Value::Class(class) => Some(Rc::as_ptr(class) as usize),
+            _ => None,
+        }
     }
-    let original = callee.clone();
-    let marker = yps_interpreter::host_callback::register(Box::new(move |iargs, span| {
+
+    fn key(&self) -> usize {
+        Self::identity(&self.0).unwrap_or(std::ptr::from_ref(self) as usize)
+    }
+}
+
+impl Drop for VmCallback {
+    fn drop(&mut self) {
+        // Other thread-local stores may release their callbacks during thread teardown.
+        let _ = CALLBACKS.try_with(|callbacks| callbacks.borrow_mut().remove(&self.key()));
+    }
+}
+
+impl HostCallback for VmCallback {
+    fn call(
+        &self,
+        this: Option<IValue>,
+        iargs: Vec<IValue>,
+        span: Span,
+    ) -> Result<IValue, yps_interpreter::RuntimeError> {
         let vm: &mut Vm = unsafe { &mut *active_vm(span)? };
         let mut vm_args: Vec<Value> = Vec::with_capacity(iargs.len());
         for a in &iargs {
@@ -1020,11 +1044,11 @@ fn wrap_vm_callback(callee: Value) -> IValue {
                 Err(m) => return Err(yps_interpreter::RuntimeError::new(m, span)),
             }
         }
-        let this = match yps_interpreter::host_callback::take_call_this() {
+        let this = match this {
             Some(this) => Some(interp_to_vm(&this).map_err(|m| yps_interpreter::RuntimeError::new(m, span))?),
             None => None,
         };
-        let result = match (&callee, &this) {
+        let result = match (&self.0, &this) {
             (Value::Function(closure), Some(Value::Object(map)))
                 if !closure.proto.is_generator && !closure.proto.is_async =>
             {
@@ -1034,7 +1058,7 @@ fn wrap_vm_callback(callee: Value) -> IValue {
                     .map(|(_, owner)| owner);
                 vm.call_closure_with_owner(Rc::clone(closure), this.clone(), owner, &vm_args, span)
             }
-            _ => vm.call_value(callee.clone(), this, &vm_args, span),
+            _ => vm.call_value(self.0.clone(), this, &vm_args, span),
         };
         for arg in vm_args.iter().filter(|a| matches!(a, Value::Array(_) | Value::Object(_))) {
             vm_to_interp(arg, span).map_err(|e| yps_interpreter::RuntimeError::new(e.message, span))?;
@@ -1043,12 +1067,18 @@ fn wrap_vm_callback(callee: Value) -> IValue {
             Ok(result) => vm_to_interp(&result, span).map_err(|e| yps_interpreter::RuntimeError::new(e.message, span)),
             Err(e) => Err(to_runtime_error(&e, span)),
         }
-    }));
-    if let Some(ptr) = identity {
-        CALLBACK_BY_PTR.with(|m| m.borrow_mut().insert(ptr, marker.clone()));
     }
-    VM_BY_CALLBACK.with(|m| m.borrow_mut().insert(marker.clone(), original));
-    IValue::BuiltinFunction(marker)
+}
+
+fn wrap_vm_callback(callee: Value) -> IValue {
+    if let Some(key) = VmCallback::identity(&callee)
+        && let Some(existing) = CALLBACKS.with(|m| m.borrow().get(&key).and_then(Weak::upgrade))
+    {
+        return IValue::HostCallback(existing);
+    }
+    let callback = Rc::new(VmCallback(callee));
+    CALLBACKS.with(|m| m.borrow_mut().insert(callback.key(), Rc::downgrade(&callback)));
+    IValue::HostCallback(callback)
 }
 
 pub fn interp_to_vm(value: &IValue) -> Result<Value, String> {
@@ -1059,9 +1089,10 @@ pub fn interp_to_vm(value: &IValue) -> Result<Value, String> {
         IValue::Boolean(b) => Ok(Value::Bool(*b)),
         IValue::Null => Ok(Value::Null),
         IValue::Undefined => Ok(Value::Undefined),
-        IValue::BuiltinFunction(name) => Ok(VM_BY_CALLBACK
-            .with(|m| m.borrow().get(name).cloned())
-            .unwrap_or_else(|| Value::Builtin(Rc::from(name.as_str())))),
+        IValue::BuiltinFunction(name) => Ok(Value::Builtin(Rc::from(name.as_str()))),
+        IValue::HostCallback(callback) => Ok((callback.as_ref() as &dyn std::any::Any)
+            .downcast_ref::<VmCallback>()
+            .map_or_else(|| Value::Host(value.clone()), |vm_callback| vm_callback.0.clone())),
         IValue::RegExp(re) => Ok(Value::RegExp {
             pattern: Rc::from(re.pattern.as_str()),
             flags: Rc::from(re.flags.as_str()),

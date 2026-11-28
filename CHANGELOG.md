@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Callback retention under `--vm`** — deleting a temporary callback from a
+  `Карта` no longer keeps its captured data alive, even when the callback is
+  stored inside an object. A callback still in the map remains callable after
+  garbage collection and can still be looked up by its original key.
+  Suspended generators and cycles between a host collection and a callback
+  that captures it are not covered by this fix.
+
 ## [1.18.1] - 2026-11-28
 
 ### Fixed
