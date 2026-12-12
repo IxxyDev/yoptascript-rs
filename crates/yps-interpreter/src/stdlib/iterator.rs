@@ -555,6 +555,12 @@ pub fn next(interp: &mut Interpreter, state: &mut IteratorState, span: Span) -> 
         IteratorState::Protocol { iterator } => {
             let method = interp.host_member_get(iterator.clone(), "следующий", span)?;
             let step = interp.call_value_with_this(method, Some(iterator.clone()), span)?;
+            if crate::interpreter::coercion::is_primitive(&step) {
+                return Err(RuntimeError::new(
+                    format!("Результат 'следующий' должен быть объектом, получено '{}'", step.type_name()),
+                    span,
+                ));
+            }
             let done = interp.host_member_get(step.clone(), "готово", span)?;
             if done.is_truthy() { Ok(None) } else { interp.host_member_get(step, "значение", span).map(Some) }
         }

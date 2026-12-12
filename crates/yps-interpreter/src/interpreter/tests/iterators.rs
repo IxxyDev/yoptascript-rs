@@ -267,6 +267,21 @@ fn test_for_await_of_break_and_continue() {
 }
 
 #[test]
+fn for_await_rejects_primitive_sync_iterator_step() {
+    let err = run_code_err(
+        r#"
+        гыы источник = {};
+        источник[Симбол.итератор] = () => ({ следующий() { отвечаю "не объект"; } });
+        ассо йопта собрать() {
+            го сидетьНахуй (х сашаГрей источник) { харэ; }
+        }
+        собрать();
+        "#,
+    );
+    assert!(err.message.contains("Результат 'следующий' должен быть объектом"), "ошибка: {err:?}");
+}
+
+#[test]
 fn spread_array_literal_honors_user_symbol_iterator() {
     let interp = run_code(
         r#"

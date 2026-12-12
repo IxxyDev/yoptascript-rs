@@ -353,29 +353,42 @@ fn pump(interp: &mut Interpreter, g: &mut GenState, span: Span) -> Result<GenSte
             GenFrame::ForAwaitSync { iter, variable, body, phase, .. } => match *phase {
                 LoopPhase::CheckCond => {
                     let iter_rc = Rc::clone(iter);
-                    let next_val = {
-                        let mut state = iter_rc.borrow_mut();
-                        crate::stdlib::iterator::next(interp, &mut state, span)?
-                    };
+                    let next_val = crate::stdlib::iterator::next_shared(interp, &iter_rc, span);
                     match next_val {
-                        Some(v) => {
+                        Ok(Some(v)) => {
                             if let Some(GenFrame::ForAwaitSync { phase, .. }) = g.frames.last_mut() {
                                 *phase = LoopPhase::AfterBody;
                             }
                             return Ok(GenStep::Awaited(v));
                         }
-                        None => {
+                        Ok(None) => {
                             g.frames.pop();
                             interp.env.pop_scope();
+                        }
+                        Err(e) => {
+                            g.frames.pop();
+                            interp.env.pop_scope();
+                            if let Some(step) = route_throw(interp, g, e, span)? {
+                                return Ok(step);
+                            }
                         }
                     }
                 }
                 LoopPhase::AfterBody => {
+                    let iter_rc = Rc::clone(iter);
                     let variable = variable.clone();
                     let body_rc = Rc::clone(body);
                     let item = g.pending_send.take().unwrap_or(Value::Undefined);
                     interp.env.fork_current();
-                    interp.destructure_pattern(&variable, item, false, span)?;
+                    if let Err(e) = interp.destructure_pattern(&variable, item, false, span) {
+                        g.frames.pop();
+                        let _ = crate::stdlib::iterator::close_shared(interp, &iter_rc, span);
+                        interp.env.pop_scope();
+                        if let Some(step) = route_throw(interp, g, e, span)? {
+                            return Ok(step);
+                        }
+                        continue;
+                    }
                     if let Some(GenFrame::ForAwaitSync { phase, .. }) = g.frames.last_mut() {
                         *phase = LoopPhase::CheckCond;
                     }
@@ -693,7 +706,10 @@ fn step_block_stmt(
                     });
                 }
                 None => {
-                    let iter_rc = value_to_iterator(val, *fs)?;
+                    let iter_rc = match interp.for_of_iterator(&val, *fs)? {
+                        Some(iter) => iter,
+                        None => value_to_iterator(val, *fs)?,
+                    };
                     interp.env.push_scope();
                     g.frames.push(GenFrame::ForAwaitSync {
                         iter: iter_rc,
@@ -1014,11 +1030,13 @@ fn unwind(
                 let stop = matches!(&kind, Unwind::Break(want) if targets(label, want));
                 let iter_rc = Rc::clone(iter);
                 g.frames.pop();
-                {
-                    let mut state = iter_rc.borrow_mut();
-                    let _ = crate::stdlib::iterator::close(interp, &mut state, span);
-                }
+                let closed = crate::stdlib::iterator::close_shared(interp, &iter_rc, span);
                 interp.env.pop_scope();
+                if let Err(e) = closed
+                    && !matches!(&kind, Unwind::Throw(..))
+                {
+                    return route_throw(interp, g, e, span);
+                }
                 if stop {
                     return Ok(None);
                 }
