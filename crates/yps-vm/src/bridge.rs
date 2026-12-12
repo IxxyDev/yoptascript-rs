@@ -357,6 +357,61 @@ fn refresh_host_value(value: &IValue, span: Span, seen: &mut HashSet<usize>) -> 
     }
 }
 
+fn visit_collection(host: &IValue, mut visit: impl FnMut(&IValue)) {
+    match host {
+        IValue::Map(map) => {
+            for (key, value) in map.borrow().iter() {
+                visit(&key.0);
+                visit(value);
+            }
+        }
+        IValue::Set(set) => {
+            for key in set.borrow().iter() {
+                visit(&key.0);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn refresh_display(args: &[Value], span: Span) -> Result<(), VmError> {
+    if IDENTITY_CACHE.with(|cache| cache.borrow().is_empty()) {
+        return Ok(());
+    }
+    let container =
+        |v: &&Value| matches!(v, Value::Array(_) | Value::Object(_) | Value::Host(IValue::Map(_) | IValue::Set(_)));
+    let mut pending: Vec<_> = args.iter().filter(container).cloned().collect();
+    let mut seen = HashSet::new();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(rc) if seen.insert(Rc::as_ptr(&rc) as usize) => {
+                pending.extend(rc.borrow().iter().filter(container).cloned());
+            }
+            Value::Object(rc) if seen.insert(Rc::as_ptr(&rc) as usize) => {
+                pending.extend(rc.borrow().iter().map(|(_, v)| v).filter(container).cloned());
+            }
+            Value::Host(host) => {
+                if let Some(vm_value) = vm_value_of_store(&host) {
+                    if !is_synced(&vm_value) {
+                        vm_to_interp(&vm_value, span)?;
+                    }
+                    pending.push(vm_value);
+                } else if let Some(key) = yps_interpreter::value::WeakKey::try_from_value(&host)
+                    && seen.insert(key.ptr())
+                {
+                    visit_collection(&host, |entry| {
+                        if matches!(entry, IValue::Array(_) | IValue::Object(_) | IValue::Map(_) | IValue::Set(_)) {
+                            pending.push(Value::Host(entry.clone()));
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn same_value(a: &IValue, b: &IValue) -> bool {
     match (a, b) {
         (IValue::Number(x), IValue::Number(y)) => x.to_bits() == y.to_bits(),

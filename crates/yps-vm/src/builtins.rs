@@ -82,6 +82,9 @@ fn construct_regexp(args: &[Value], span: Span) -> Result<Value, VmError> {
 }
 
 pub fn call_builtin(out: &mut dyn std::io::Write, name: &str, args: Vec<Value>, span: Span) -> Result<Value, VmError> {
+    if matches!(name, "сказать" | "строка") || name.starts_with("сказать.") {
+        crate::bridge::refresh_display(&args, span)?;
+    }
     if let Some(method) = name.strip_prefix("сказать.") {
         return console_method(out, method, &args, span);
     }
