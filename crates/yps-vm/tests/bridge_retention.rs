@@ -181,3 +181,41 @@ fn retained_generators_resume_and_preserve_key_identity() {
     "#,
     );
 }
+
+#[test]
+fn unreachable_callback_collection_cycles_are_collected() {
+    for (collection, insert) in [("Карта()", "м.поставить(ф, ф)"), ("Набор()", "м.добавить(ф)")]
+    {
+        let count = count_after_gc(format!(
+            r#"
+            йопта цикл(и) {{
+                гыы м = {collection};
+                гыы данные = [и];
+                гыы ф = () => м.размер + данные[0];
+                {insert};
+            }}
+            го (гыы и = 0; и < 1000; и++) {{ цикл(и); }}
+        "#
+        ));
+        assert_eq!(count, 0, "{collection} retained unreachable callback captures");
+    }
+}
+
+#[test]
+fn reachable_callback_collection_cycles_survive_gc() {
+    let mut vm = Vm::new();
+    run(
+        &mut vm,
+        r#"
+        йопта создать() {
+            гыы м = Карта();
+            гыы данные = [41];
+            м.поставить(0, () => м.размер + данные[0]);
+            отвечаю () => м.взять(0)();
+        }
+        гыы вызов = создать();
+    "#,
+    );
+    vm.collect_cycles();
+    run(&mut vm, r#"вилкойвглаз (вызов() !== 42) { кидай "потеряно замыкание"; }"#);
+}

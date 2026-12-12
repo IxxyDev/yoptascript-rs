@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 use crate::chunk::{Constant, FnProto, InlineCache};
@@ -30,6 +30,16 @@ impl GcRegistry {
 
     pub(crate) fn track_upvalue(&self, rc: &UpCell) {
         self.upvalues.borrow_mut().push(Rc::downgrade(rc));
+    }
+
+    pub(crate) fn captured_callbacks(&self) -> HashMap<crate::bridge::CallbackKey, usize> {
+        let mut edges = HashMap::new();
+        for up in self.upvalues.borrow().iter().filter_map(Weak::upgrade) {
+            if let UpvalueState::Closed(Value::Host(host)) = &*up.borrow() {
+                crate::bridge::visit_captured_callbacks(host, |key, _| *edges.entry(key).or_default() += 1);
+            }
+        }
+        edges
     }
 
     pub(crate) fn tracked_count(&self) -> usize {
@@ -196,6 +206,9 @@ impl Marker {
         if self.marked_upvalues.insert(Rc::as_ptr(up) as usize)
             && let UpvalueState::Closed(value) | UpvalueState::Parked { value, .. } = &*up.borrow()
         {
+            if let Value::Host(host) = value {
+                crate::bridge::visit_captured_callbacks(host, |_, callback| self.push_value(callback));
+            }
             self.push_value(value);
         }
     }

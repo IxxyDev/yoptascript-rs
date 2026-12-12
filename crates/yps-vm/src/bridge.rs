@@ -493,12 +493,37 @@ fn write_back(entry: &mut Crossed) {
     }
 }
 
-pub(crate) fn mark_bridge_roots(marker: &mut crate::gc::Marker) {
+// A collection owned solely by a closed upvalue is an edge of that upvalue, not an external root.
+pub(crate) fn visit_captured_callbacks(host: &IValue, mut visit: impl FnMut(CallbackKey, &Value)) {
+    match host {
+        IValue::Map(map) if Rc::strong_count(map) == 1 => {}
+        IValue::Set(set) if Rc::strong_count(set) == 1 => {}
+        _ => return,
+    }
+    visit_collection(host, |value| {
+        if let IValue::HostCallback(callback) = value
+            && let Some(cb) = (callback.as_ref() as &dyn std::any::Any).downcast_ref::<VmCallback>()
+        {
+            visit(cb.key(), &cb.0);
+        }
+    });
+}
+
+pub(crate) fn mark_bridge_roots(marker: &mut crate::gc::Marker, registry: &crate::gc::GcRegistry) {
     // A discarded mirror can be the last host owner of a callback.
     IDENTITY_CACHE.with(|cache| prune_identity_cache(&mut cache.borrow_mut()));
     CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow().values().filter_map(Weak::upgrade) {
-            marker.push_value(&callback.0);
+        let callbacks = callbacks.borrow();
+        if callbacks.is_empty() {
+            return;
+        }
+        let captured = registry.captured_callbacks();
+        for (key, weak) in callbacks.iter() {
+            if weak.strong_count() > captured.get(key).copied().unwrap_or(0)
+                && let Some(callback) = weak.upgrade()
+            {
+                marker.push_value(&callback.0);
+            }
         }
     });
     ANCHORS.with(|a| {
