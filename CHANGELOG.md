@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   layout as interpreter errors. Common runtime failures keep their original
   location through callbacks, handlers and suspended generators.
 
+### Security
+
+- Updated `serde_json` to 1.0.157 for the language server and debug adapter
+  ([RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+  [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html),
+  [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html)).
+  Replaced the yanked `pin-project-lite` 0.2.17 with 0.2.19.
+
 ### Testing
 
 - Backend comparisons now check stderr even on expected failures. Added
