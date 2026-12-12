@@ -5,6 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.0] - 2026-12-12
+
+### Fixed
+
+- **Generator lifetime under `--vm`** — removing a suspended generator from a
+  `Карта` releases its locals after collection. A generator still held by a map
+  or iterator resumes correctly, keeps its identity as a key and retains edits
+  made through `Отражение`.
+- **Callback cycles under `--vm`** — the collector can reclaim a `Карта` or
+  `Набор` held only by a closed-over variable when its entries directly refer
+  to the callback that captured it.
+- **Control flow** — labeled `из`, `сашаГрей` and `го сидетьНахуй` loops work
+  on the VM. Jumps close the iterators they leave in order with `тюряжка`.
+  In the interpreter, `харэ` and `двигай` in `тюряжка` override a pending return,
+  and async loops accept user-defined synchronous iterables.
+- **Receivers and properties** — arrows keep their lexical `тырыпыры` when
+  called as methods. The VM accepts `яга.х = 1` with the interpreter's existing
+  parent-class semantics, observes prototype changes through `Посредник` and
+  prints current object values inside maps and sets.
+- **CLI diagnostics** — VM errors now include call sites and use the same
+  layout as interpreter errors. Common runtime failures keep their original
+  location through callbacks, handlers and suspended generators.
+
+### Testing
+
+- Backend comparisons now check stderr even on expected failures. Added
+  regression tests for retained and discarded generators, collection cycles
+  and cache size. The larger memory diagnostic remains available via
+  `cargo test -p yps-vm --test bridge_retention -- --ignored --nocapture`.
+
+### Known limitations
+
+- Callback cycles through nested containers or multiple independent captures
+  can still retain values. VM-specific compilation failures and some runtime
+  diagnostics still differ from the interpreter.
+
 ## [1.18.2] - 2026-11-28
 
 ### Fixed

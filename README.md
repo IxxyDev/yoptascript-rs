@@ -132,7 +132,7 @@ just fuzz-all
 - [x] Lexer: full keyword set from `DICTIONARY.md`, multi-token aliases
 - [x] Parser: expressions, control flow, functions, blocks
 - [x] Interpreter: tree-walking evaluator
-- [x] Bytecode VM: stack backend at full parity with the interpreter (`--vm`)
+- [x] Bytecode VM: stack backend (`--vm`) with interpreter parity tests and [known limitations](CHANGELOG.md#known-limitations)
 - [x] Classes, inheritance, modifiers
 - [x] Async / Promises (`СловоПацана`)
 - [x] Module system (`спиздить` / `предъява`)
@@ -150,6 +150,8 @@ This is an active learning project — see open issues for what's next.
 
 ## Conformance suite
 
+The [backend parity suite](crates/yps-cli/tests/vm_conformance.rs) compares stdout, stderr and exit codes for examples, conformance cases and dedicated regression programs. It excludes two examples whose output depends on timing or garbage collection.
+
 A Test262-inspired golden battery lives in `crates/yps-cli/tests/conformance/` and runs as part of `cargo test -p yps-cli`. Every top-level `cases/*.yopta` file is discovered automatically and its CLI output is compared against `golden/<name>.txt`.
 
 ```bash
@@ -166,7 +168,7 @@ YPS_CONFORMANCE_BLESS=1 cargo test -p yps-cli --test conformance
 node tools/gen-golden.js
 ```
 
-Most cases have a hand-written Node.js mirror in `mirror/<name>.js`; `tools/gen-golden.js` runs each mirror and diffs its output against the golden file, so the suite tracks real ECMAScript semantics rather than freezing the interpreter's own behavior. Intentional differences are flagged with a `// DIVERGENCE:` header in the relevant mirror file.
+Each case has a hand-written Node.js mirror in `mirror/<name>.js`; `tools/gen-golden.js` runs each mirror and diffs its output against the golden file, so the suite tracks real ECMAScript semantics rather than freezing the interpreter's own behavior. Intentional differences are flagged with a `// DIVERGENCE:` header in the relevant mirror file.
 
 ## Project layout
 
