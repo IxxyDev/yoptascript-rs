@@ -59,6 +59,121 @@ fn reports_an_uncaught_exception_and_exits_with_1() {
 }
 
 #[test]
+fn nested_runtime_errors_match_on_both_backends() {
+    let tail = "\nйопта б() { отвечаю в(); }\nб();";
+    for (body, position, message) in [
+        ("отвечаю нет;", 21, "Переменная 'нет' не определена"),
+        ("1();", 13, "'число' не является функцией"),
+        ("кидай \"бум\";", 13, "Необработанное исключение: бум"),
+        ("гыы о = ноль; о.поле;", 27, "Нельзя получить свойство у типа 'нулл'"),
+        ("[].нет();", 13, "У массива нет метода 'нет'"),
+    ] {
+        let src = format!("йопта в() {{ {body} }}{tail}");
+        let expected = format!("<eval>:1:{position}: Ошибка: {message}\n  в в:<eval>:2:21\n  в б:<eval>:3:1\n");
+        for args in [&["-e", &src][..], &["--vm", "-e", &src][..]] {
+            let out = run(args, "");
+            assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+            assert_eq!(out.stderr, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn callback_and_finally_keep_the_original_error_frames() {
+    let tail = "\nб();";
+    for (body, column) in
+        [("хапнуть { в(); } тюряжка {}", 23), ("гыы с = Карта(); с.поставить(1, 2); с.forEach(в);", 49)]
+    {
+        let src = format!("йопта в() {{ отвечаю нет; }}\nйопта б() {{ {body} }}{tail}");
+        let expected =
+            format!("<eval>:1:21: Ошибка: Переменная 'нет' не определена\n  в в:<eval>:2:{column}\n  в б:<eval>:3:1\n");
+        for args in [&["-e", &src][..], &["--vm", "-e", &src][..]] {
+            let out = run(args, "");
+            assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+            assert_eq!(out.stderr, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn suspended_finally_keeps_the_generators_original_throw_site_and_frame() {
+    let src = "пиздюли г() {\n  хапнуть { кидай \"бум\"; }\n  тюряжка { поебалу 1; }\n}\nгыы и = г();\nи.следующий();\nи.следующий();";
+    for args in [&["-e", src][..], &["--vm", "-e", src][..]] {
+        let out = run(args, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert_eq!(out.stderr, "<eval>:2:13: Ошибка: Необработанное исключение: бум\n  в г:<eval>:6:1\n", "{args:?}");
+    }
+}
+
+#[test]
+fn caught_exception_does_not_format_its_cyclic_value() {
+    let src = r#"
+        гыы решить = ноль;
+        гыы р = захуярить СловоПацана((разрешить) => { решить = разрешить; });
+        решить([р]);
+        хапнуть { хапнуть { кидай р; } тюряжка {} }
+        гоп (ой) { сказать(ой === р); }
+    "#;
+    for args in [&["-e", src][..], &["--vm", "-e", src][..]] {
+        let out = run(args, "");
+        assert_eq!(out.code, 0, "{args:?}: {}", out.stderr);
+        assert_eq!(out.stdout, "true\n", "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {}", out.stderr);
+    }
+}
+
+#[test]
+fn uncaught_exception_formats_the_value_after_finally() {
+    let src = "гыы о = {х: 1}; хапнуть { кидай о; } тюряжка { о.х = 2; }";
+    for args in [&["-e", src][..], &["--vm", "-e", src][..]] {
+        let out = run(args, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert_eq!(out.stderr, "<eval>:1:27: Ошибка: Необработанное исключение: {х: 2}\n", "{args:?}");
+    }
+}
+
+#[test]
+fn finally_error_reports_only_the_pending_causes_it_overrides() {
+    let src = concat!(
+        "йопта ф() {\n",
+        "  хапнуть {\n",
+        "    хапнуть { первая; } тюряжка { вторая; }\n",
+        "  } тюряжка {\n",
+        "    хапнуть { пойманная; } гоп (ой) {}\n",
+        "    последняя;\n",
+        "  }\n",
+        "}\n",
+        "гыы с = Карта(); с.поставить(1, 2); с.forEach(ф);",
+    );
+    let expected = concat!(
+        "<eval>:6:5: Ошибка: Переменная 'последняя' не определена\n",
+        "  причина: Переменная 'вторая' не определена\n",
+        "  причина: Переменная 'первая' не определена\n",
+        "  в ф:<eval>:9:37\n",
+    );
+    for args in [&["-e", src][..], &["--vm", "-e", src][..]] {
+        let out = run(args, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert_eq!(out.stderr, expected, "{args:?}");
+    }
+}
+
+#[test]
+fn continuing_through_finally_does_not_attach_an_old_cause() {
+    let src = concat!(
+        "го (гыы и = 0; и < 1; и++) {\n",
+        "  хапнуть { проигнорирована; } тюряжка { двигай; }\n",
+        "}\n",
+        "последняя;",
+    );
+    for args in [&["-e", src][..], &["--vm", "-e", src][..]] {
+        let out = run(args, "");
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert_eq!(out.stderr, "<eval>:4:1: Ошибка: Переменная 'последняя' не определена\n", "{args:?}");
+    }
+}
+
+#[test]
 fn version_flag_prints_the_version_and_exits_0() {
     let out = run(&["--version"], "");
 

@@ -275,7 +275,7 @@ impl Vm {
             let snapshot = state.borrow().clone();
             match snapshot {
                 PromiseState::Fulfilled(v) => return Ok(v),
-                PromiseState::Rejected(v) => return Err(VmError::new(uncaught_message(&v), span).with_thrown(v)),
+                PromiseState::Rejected(v) => return Err(VmError::thrown(v, span)),
                 PromiseState::Pending { .. } => {
                     if self.macrotasks.is_empty() {
                         return Err(VmError::new("Обещание не разрешено и очередь задач пуста", span));
@@ -314,13 +314,9 @@ impl Vm {
                 }
                 Ok(make_fulfilled_promise(Value::Object(Rc::new(RefCell::new(map)))))
             }
-            Err(err) => Ok(make_rejected_promise(Value::string(err.message))),
+            Err(err) => Ok(make_rejected_promise(Value::string(err.into_reported().message))),
         }
     }
-}
-
-fn uncaught_message(value: &Value) -> String {
-    format!("Необработанное исключение: {value}")
 }
 
 pub(crate) fn call_promise_static(vm: &mut Vm, method: &str, args: Vec<Value>, span: Span) -> Result<Value, VmError> {

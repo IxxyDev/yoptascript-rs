@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use std::io::{self, Write};
 use std::rc::Rc;
 
+use yps_interpreter::error::{Frame, MAX_STACK_DEPTH};
 use yps_lexer::Span;
 
 use crate::builtins;
@@ -33,7 +34,6 @@ type ModuleGlobalsList = Rc<RefCell<Vec<Rc<Globals>>>>;
 enum Step {
     Continue,
     Done,
-    Throw(Value, Span),
     Yield(Value),
     Await(Value),
     YieldDelegate(Value),
@@ -54,7 +54,7 @@ enum GenRun {
     Yielded(Value),
     Awaited(Value),
     Done(Value),
-    Threw(Value),
+    Threw(VmError),
     Delegate(Value),
 }
 
@@ -84,6 +84,31 @@ pub struct CallFrame {
     ip: usize,
     base: usize,
     pub(crate) owner: Option<Rc<ClassDef>>,
+    call_site: Option<Span>,
+    pending_throws: Vec<PendingThrow>,
+}
+
+impl CallFrame {
+    fn new(closure: Rc<Closure>, base: usize, owner: Option<Rc<ClassDef>>, call_site: Option<Span>) -> Self {
+        Self { closure, ip: 0, base, owner, call_site, pending_throws: Vec::new() }
+    }
+
+    fn diagnostic_frame(&self) -> Option<Frame> {
+        let span = self.call_site?;
+        let name = self
+            .owner
+            .as_ref()
+            .filter(|class| class.constructor.as_ref().is_some_and(|ctor| Rc::ptr_eq(ctor, &self.closure)))
+            .map_or(self.closure.proto.name.as_str(), |class| class.name.as_str());
+        Some(Frame { name: Rc::from(name), span })
+    }
+}
+
+struct PendingThrow {
+    slot: usize,
+    body: std::ops::Range<usize>,
+    error: VmError,
+    explicitly_thrown: bool,
 }
 
 pub struct Handler {
@@ -109,7 +134,6 @@ pub struct Vm {
     module_cache: ModuleCache,
     module_loading: ModuleLoading,
     sources: Option<Rc<RefCell<yps_lexer::Sources>>>,
-    pending_throw_sites: Vec<(usize, Span)>,
     exports: ModuleExports,
     pub(crate) microtasks: std::collections::VecDeque<Microtask>,
     pub(crate) macrotasks: MacrotaskQueue,
@@ -153,7 +177,6 @@ impl Vm {
             module_cache: Rc::new(RefCell::new(std::collections::HashMap::new())),
             module_loading: Rc::new(RefCell::new(std::collections::HashSet::new())),
             sources: None,
-            pending_throw_sites: Vec::new(),
             exports: std::collections::HashMap::new(),
             microtasks: std::collections::VecDeque::new(),
             macrotasks: MacrotaskQueue::new(),
@@ -189,9 +212,8 @@ impl Vm {
             module_globals: self.module_globals.as_ref().map(Rc::downgrade),
         });
         self.stack.push(Value::Function(Rc::clone(&closure)));
-        self.frames.push(CallFrame { closure, ip: 0, base: 0, owner: None });
-        self.run_loop()?;
-        self.drive_event_loop(Span { start: 0, end: 0 })
+        self.frames.push(CallFrame::new(closure, 0, None, None));
+        self.run_loop().and_then(|_| self.drive_event_loop(Span { start: 0, end: 0 })).map_err(VmError::into_reported)
     }
 
     fn global_get(&self, name: &str) -> Option<Value> {
@@ -236,7 +258,9 @@ impl Vm {
 
             if let Some(budget) = self.step_budget.as_mut() {
                 if *budget == 0 {
-                    return Err(VmError::new("превышен лимит шагов исполнения", span));
+                    let mut err = VmError::new("превышен лимит шагов исполнения", span);
+                    self.attach_stack(&mut err);
+                    return Err(err);
                 }
                 *budget -= 1;
             }
@@ -244,20 +268,7 @@ impl Vm {
             match self.exec_op(op, span, frame_idx, base, &closure, chunk, ip) {
                 Ok(Step::Continue) => {}
                 Ok(Step::Done) => return Ok(()),
-                Err(err) => {
-                    let value = match &err.thrown {
-                        Some(v) => (**v).clone(),
-                        None => self.error_to_value(err.clone()),
-                    };
-                    if !self.unwind_to_handler_above(value, min_depth, err.span) {
-                        return Err(err);
-                    }
-                }
-                Ok(Step::Throw(value, thrown_at)) => {
-                    if !self.unwind_to_handler_above(value.clone(), min_depth, thrown_at) {
-                        return Err(VmError::new(uncaught_message(&value), thrown_at).with_thrown(value));
-                    }
-                }
+                Err(err) => self.unwind_to_handler_above(err, min_depth)?,
                 Ok(Step::Yield(_) | Step::YieldDelegate(_)) => {
                     return Err(VmError::new("'поебалу' вне генератора", span));
                 }
@@ -498,7 +509,7 @@ impl Vm {
                     } else if let Some(ns) = crate::bridge::namespace_value(&name) {
                         self.stack.push(ns);
                     } else {
-                        return Err(VmError::new(format!("переменная не определена: '{name}'"), span));
+                        return Err(VmError::new(format!("Переменная '{name}' не определена"), span));
                     }
                 }
                 Op::SetGlobal(idx) => {
@@ -510,12 +521,12 @@ impl Vm {
                         match self.globals.get_mut(&*name) {
                             Some((slot, is_const)) => {
                                 if *is_const {
-                                    return Err(VmError::new(format!("нельзя менять константу '{name}'"), span));
+                                    return Err(VmError::new(format!("Нельзя изменить константу '{name}'"), span));
                                 }
                                 *slot = value;
                             }
                             None => {
-                                return Err(VmError::new(format!("переменная не определена: '{name}'"), span));
+                                return Err(VmError::new(format!("Переменная '{name}' не определена"), span));
                             }
                         }
                     }
@@ -593,13 +604,23 @@ impl Vm {
 
                 Op::Throw => {
                     let value = self.pop();
-                    return Ok(Step::Throw(value, span));
+                    return Err(VmError::thrown(value, span));
                 }
                 Op::Rethrow => {
-                    let thrown_at = self.take_pending_throw_site().unwrap_or(span);
+                    let slot = self.stack.len().saturating_sub(1);
+                    let pending = &mut self.frames[frame_idx].pending_throws;
+                    while pending.last().is_some_and(|throw| throw.slot > slot) {
+                        pending.pop();
+                    }
+                    let saved = pending.pop_if(|throw| throw.slot == slot);
                     let value = self.pop();
-                    return Ok(Step::Throw(value, thrown_at));
+                    return Err(match saved {
+                        Some(saved) if saved.explicitly_thrown => saved.error.with_thrown(value),
+                        Some(saved) => saved.error,
+                        None => VmError::thrown(value, span),
+                    });
                 }
+                Op::FinallyEnd(_) => {}
                 Op::PushHandler(target, is_finally) => {
                     self.handlers.push(Handler {
                         target,
@@ -721,16 +742,8 @@ impl Vm {
                     if self.coroutine_depth > 0 {
                         return Ok(Step::Await(value));
                     }
-                    match self.do_await(value, span) {
-                        Ok(v) => self.stack.push(v),
-                        Err(e) => {
-                            let thrown = match e.thrown {
-                                Some(v) => *v,
-                                None => self.error_to_value(VmError::new(e.message, span)),
-                            };
-                            return Ok(Step::Throw(thrown, span));
-                        }
-                    }
+                    let result = self.do_await(value, span)?;
+                    self.stack.push(result);
                 }
                 Op::DynamicImport => {
                     let source = self.pop();
@@ -1142,12 +1155,11 @@ impl Vm {
         Ok(Step::Continue)
     }
 
-    fn take_pending_throw_site(&mut self) -> Option<Span> {
-        let slot = self.stack.len().checked_sub(1)?;
-        while self.pending_throw_sites.last().is_some_and(|(index, _)| *index > slot) {
-            self.pending_throw_sites.pop();
+    fn attach_stack(&self, error: &mut VmError) {
+        if error.stack.is_empty() {
+            error.stack =
+                self.frames.iter().rev().filter_map(CallFrame::diagnostic_frame).take(MAX_STACK_DEPTH).collect();
         }
-        self.pending_throw_sites.pop_if(|(index, _)| *index == slot).map(|(_, thrown_at)| thrown_at)
     }
 
     fn for_iters_in(&self, from: usize, to: usize) -> Vec<Rc<RefCell<crate::value::ForIter>>> {
@@ -1162,7 +1174,14 @@ impl Vm {
             .collect()
     }
 
-    fn enter_handler(&mut self, handler: &Handler, value: Value, thrown_at: Span) {
+    fn enter_handler(&mut self, handler: &Handler, mut error: VmError) {
+        let thrown_at = error.span;
+        if handler.is_finally {
+            self.attach_stack(&mut error);
+        }
+        let value = error.thrown.take();
+        let explicitly_thrown = value.is_some();
+        let value = value.map_or_else(|| self.error_object(error.message.clone()), |thrown| *thrown);
         let abandoned = self.for_iters_in(handler.stack_len, self.stack.len());
         self.frames.truncate(handler.frame_len);
         if handler.stack_len <= self.stack.len() {
@@ -1171,20 +1190,25 @@ impl Vm {
         }
         if handler.is_finally {
             let slot = self.stack.len();
-            while self.pending_throw_sites.last().is_some_and(|(index, _)| *index >= slot) {
-                self.pending_throw_sites.pop();
+            let frame = self.frames.last_mut().unwrap();
+            let Op::FinallyEnd(end) = frame.closure.proto.chunk.code[handler.target] else {
+                unreachable!("finally handler without end address")
+            };
+            let pending = &mut frame.pending_throws;
+            while pending.last().is_some_and(|throw| throw.slot >= slot) {
+                pending.pop();
             }
-            self.pending_throw_sites.push((slot, thrown_at));
+            pending.push(PendingThrow { slot, body: handler.target..end, error, explicitly_thrown });
         }
         self.stack.push(value);
         let top = self.frames.len() - 1;
-        self.frames[top].ip = handler.target;
+        self.frames[top].ip = handler.target + usize::from(handler.is_finally);
         for rc in abandoned {
             let _ = self.close_for_iter(&rc, thrown_at);
         }
     }
 
-    fn unwind_to_handler_above(&mut self, value: Value, min_depth: usize, thrown_at: Span) -> bool {
+    fn unwind_to_handler_above(&mut self, mut error: VmError, min_depth: usize) -> Result<(), VmError> {
         while let Some(handler) = self.handlers.last() {
             if handler.frame_len <= min_depth {
                 break;
@@ -1193,17 +1217,31 @@ impl Vm {
             if handler.frame_len > self.frames.len() {
                 continue;
             }
-            self.enter_handler(&handler, value, thrown_at);
-            return true;
+            self.attach_cause(&mut error, min_depth, Some(&handler));
+            self.enter_handler(&handler, error);
+            return Ok(());
         }
-        false
+        self.attach_cause(&mut error, min_depth, None);
+        self.attach_stack(&mut error);
+        Err(error)
     }
 
-    fn error_to_value(&self, err: VmError) -> Value {
-        let mut map = ObjMap::new();
-        map.insert("name".to_string(), Value::string(ERROR_NAME));
-        map.insert("message".to_string(), Value::string(err.message));
-        self.gc_object(map)
+    fn attach_cause(&self, error: &mut VmError, min_depth: usize, handler: Option<&Handler>) {
+        if error.thrown.is_some() {
+            return;
+        }
+        let floor = handler.map_or(min_depth, |h| h.frame_len - 1);
+        let cause = self.frames.iter().enumerate().skip(floor).find_map(|(idx, frame)| {
+            let pc = frame.ip.saturating_sub(1);
+            frame.pending_throws.iter().find(|pending| {
+                !pending.explicitly_thrown
+                    && pending.body.contains(&pc)
+                    && !handler.is_some_and(|h| idx + 1 == h.frame_len && pending.body.contains(&h.target))
+            })
+        });
+        if let Some(cause) = cause {
+            error.causes = std::iter::once(&cause.error.message).chain(&cause.error.causes).cloned().collect();
+        }
     }
 
     fn const_str(&self, chunk: &crate::chunk::Chunk, idx: u32) -> Rc<str> {
@@ -1291,7 +1329,7 @@ impl Vm {
                 let base = self.stack.len() - 1;
                 self.stack[base] = Value::Undefined;
                 self.bind_args(&closure.proto, &args);
-                self.frames.push(CallFrame { closure, ip: 0, base, owner: None });
+                self.frames.push(CallFrame::new(closure, base, None, Some(span)));
                 Ok(())
             }
             Value::Class(_) => {
@@ -1325,7 +1363,7 @@ impl Vm {
                 self.stack.push(result);
                 Ok(())
             }
-            other => Err(VmError::new(format!("значение типа '{}' не является функцией", other.type_name()), span)),
+            other => Err(VmError::new(format!("'{}' не является функцией", other.type_name()), span)),
         }
     }
 
@@ -1347,7 +1385,7 @@ impl Vm {
                     _ => Err(VmError::new(format!("у генератора нет метода '{method}'"), span)),
                 }
             }
-            other => Err(VmError::new(format!("значение типа '{}' не является функцией", other.type_name()), span)),
+            other => Err(VmError::new(format!("'{}' не является функцией", other.type_name()), span)),
         }
     }
 
@@ -1365,7 +1403,7 @@ impl Vm {
         let base = self.stack.len();
         self.stack.push(this.unwrap_or(Value::Undefined));
         self.bind_args(&closure.proto, args);
-        self.frames.push(CallFrame { closure, ip: 0, base, owner });
+        self.frames.push(CallFrame::new(closure, base, owner, Some(span)));
         Ok(())
     }
 
@@ -1424,7 +1462,7 @@ impl Vm {
         if let Err(e) = self.drive_async(&coroutine, &outer_state, GenInput::Send(Value::Undefined), span) {
             let value = match e.thrown {
                 Some(val) => *val,
-                None => self.error_to_value(VmError::new(e.message, span)),
+                None => self.error_object(e.message),
             };
             let _ = Vm::settle_promise(&outer_state, CapKind::Reject, value, self, span);
         }
@@ -1485,7 +1523,10 @@ impl Vm {
     }
 
     pub(crate) fn error_object(&self, message: String) -> Value {
-        self.error_to_value(VmError::new(message, Span { start: 0, end: 0 }))
+        let mut map = ObjMap::new();
+        map.insert("name".to_string(), Value::string(ERROR_NAME));
+        map.insert("message".to_string(), Value::string(message));
+        self.gc_object(map)
     }
 
     pub(crate) fn call_builtin_value(&mut self, name: &str, args: Vec<Value>, span: Span) -> Result<Value, VmError> {
@@ -1894,7 +1935,7 @@ impl Vm {
 
     fn gen_throw(&mut self, genrc: &Rc<RefCell<GenState>>, value: Value, span: Span) -> Result<Value, VmError> {
         if genrc.borrow().completed {
-            return Err(VmError::new(uncaught_message(&value), span).with_thrown(value));
+            return Err(VmError::thrown(value, span));
         }
         match self.step_generator(genrc, GenInput::Throw(value), span)? {
             GenOutcome::Yielded(v) => Ok(self.gen_iter_result(v, false)),
@@ -1957,6 +1998,9 @@ impl Vm {
             self.open_upvalues = std::mem::take(&mut g.open_upvalues);
         }
         self.unpark_open_upvalues();
+        if let Some(frame) = self.frames.first_mut() {
+            frame.call_site = Some(span);
+        }
 
         let mut pending = PendingInject::None;
         if !started {
@@ -2001,27 +2045,23 @@ impl Vm {
         self.restore_main(saved_stack, saved_frames, saved_handlers, saved_upvalues, saved_floor, saved_yield);
 
         match outcome {
-            Ok(GenRun::Yielded(v)) => Ok(CoOutcome::Yielded(v)),
-            Ok(GenRun::Awaited(v)) => Ok(CoOutcome::Awaited(v)),
-            Ok(GenRun::Done(v)) => {
+            GenRun::Yielded(v) => Ok(CoOutcome::Yielded(v)),
+            GenRun::Awaited(v) => Ok(CoOutcome::Awaited(v)),
+            GenRun::Done(v) => {
                 genrc.borrow_mut().completed = true;
                 Ok(CoOutcome::Done(v))
             }
-            Ok(GenRun::Threw(v)) => {
+            GenRun::Threw(e) => {
                 genrc.borrow_mut().completed = true;
-                Err(VmError::new(uncaught_message(&v), span).with_thrown(v))
+                Err(e)
             }
-            Ok(GenRun::Delegate(iterable)) => {
+            GenRun::Delegate(iterable) => {
                 genrc.borrow_mut().completed = false;
                 self.begin_delegate(genrc, iterable, span)?;
                 self.step_delegate(genrc, GenInput::Send(Value::Undefined), span).map(|o| match o {
                     GenOutcome::Yielded(v) => CoOutcome::Yielded(v),
                     GenOutcome::Done(v) => CoOutcome::Done(v),
                 })
-            }
-            Err(e) => {
-                genrc.borrow_mut().completed = true;
-                Err(e)
             }
         }
     }
@@ -2069,14 +2109,24 @@ impl Vm {
         }
     }
 
-    fn run_generator(&mut self, pending: &mut PendingInject, span: Span) -> Result<GenRun, VmError> {
-        if let Some(step) = self.apply_pending(pending, span)? {
-            return Ok(step);
+    fn run_generator(&mut self, pending: &mut PendingInject, span: Span) -> GenRun {
+        match std::mem::replace(pending, PendingInject::None) {
+            PendingInject::None => {}
+            PendingInject::Throw(v) => {
+                if let Some(step) = self.gen_unwind_throw(VmError::thrown(v, span)) {
+                    return step;
+                }
+            }
+            PendingInject::Return(v) => {
+                if let Some(step) = self.gen_unwind_return(v, span) {
+                    return step;
+                }
+            }
         }
         loop {
             if self.frames.is_empty() {
                 let result = self.stack.pop().unwrap_or(Value::Undefined);
-                return Ok(GenRun::Done(result));
+                return GenRun::Done(result);
             }
             let frame_idx = self.frames.len() - 1;
             let closure = Rc::clone(&self.frames[frame_idx].closure);
@@ -2090,7 +2140,7 @@ impl Vm {
                 let frame = self.frames.pop().unwrap();
                 self.close_upvalues(frame.base);
                 self.stack.truncate(frame.base);
-                return Ok(GenRun::Done(result));
+                return GenRun::Done(result);
             }
 
             self.frames[frame_idx].ip = ip + 1;
@@ -2100,54 +2150,37 @@ impl Vm {
                 Ok(Step::Continue) => {}
                 Ok(Step::Done) => {
                     let result = self.stack.pop().unwrap_or(Value::Undefined);
-                    return Ok(GenRun::Done(result));
+                    return GenRun::Done(result);
                 }
-                Ok(Step::Yield(v)) => return Ok(GenRun::Yielded(v)),
-                Ok(Step::Await(v)) => return Ok(GenRun::Awaited(v)),
-                Ok(Step::YieldDelegate(it)) => return Ok(GenRun::Delegate(it)),
-                Ok(Step::Throw(value, thrown_at)) => {
-                    if let Some(ret) = as_return_token(&value) {
-                        if let Some(step) = self.gen_unwind_return(ret, thrown_at) {
-                            return Ok(step);
+                Ok(Step::Yield(v)) => return GenRun::Yielded(v),
+                Ok(Step::Await(v)) => return GenRun::Awaited(v),
+                Ok(Step::YieldDelegate(it)) => return GenRun::Delegate(it),
+                Err(error) => {
+                    if let Some(ret) = error.thrown.as_deref().and_then(as_return_token) {
+                        if let Some(step) = self.gen_unwind_return(ret, error.span) {
+                            return step;
                         }
-                    } else if let Some(step) = self.gen_unwind_throw(value, thrown_at)? {
-                        return Ok(step);
-                    }
-                }
-                Err(err) => {
-                    let value = match &err.thrown {
-                        Some(v) => (**v).clone(),
-                        None => self.error_to_value(err.clone()),
-                    };
-                    if let Some(step) = self.gen_unwind_throw(value, span)? {
-                        return Ok(step);
+                    } else if let Some(step) = self.gen_unwind_throw(error) {
+                        return step;
                     }
                 }
             }
         }
     }
 
-    fn apply_pending(&mut self, pending: &mut PendingInject, span: Span) -> Result<Option<GenRun>, VmError> {
-        match std::mem::replace(pending, PendingInject::None) {
-            PendingInject::None => Ok(None),
-            PendingInject::Throw(v) => Ok(self.gen_unwind_throw(v, span)?),
-            PendingInject::Return(v) => Ok(self.gen_unwind_return(v, span)),
+    fn gen_unwind_throw(&mut self, error: VmError) -> Option<GenRun> {
+        let Err(mut error) = self.unwind_to_handler_above(error, 0) else { return None };
+        let explicitly_thrown = error.thrown.is_some();
+        if let Some(value) = error.thrown.take() {
+            self.stack.push(*value);
         }
-    }
-
-    fn gen_unwind_throw(&mut self, value: Value, thrown_at: Span) -> Result<Option<GenRun>, VmError> {
-        while let Some(handler) = self.handlers.pop() {
-            if handler.frame_len > self.frames.len() {
-                continue;
-            }
-            self.enter_handler(&handler, value, thrown_at);
-            return Ok(None);
-        }
-        self.stack.push(value);
         for iterator in self.for_iters_in(0, self.stack.len()) {
-            let _ = self.close_for_iter(&iterator, thrown_at);
+            let _ = self.close_for_iter(&iterator, error.span);
         }
-        Ok(Some(GenRun::Threw(self.pop())))
+        if explicitly_thrown {
+            error = error.with_thrown(self.pop());
+        }
+        Some(GenRun::Threw(error))
     }
 
     fn gen_unwind_return(&mut self, value: Value, span: Span) -> Option<GenRun> {
@@ -2159,27 +2192,30 @@ impl Vm {
                 continue;
             }
             let cutoff = handler.as_ref().map_or(0, |h| h.stack_len);
-            let mut thrown_at = None;
+            let mut failure = None;
             for iterator in self.for_iters_in(cutoff, self.stack.len()) {
-                if let Err(error) = self.close_for_iter(&iterator, span)
-                    && thrown_at.is_none()
+                if let Err(mut error) = self.close_for_iter(&iterator, span)
+                    && failure.is_none()
                 {
-                    thrown_at = Some(error.span);
-                    let thrown = error.thrown.as_deref().cloned().unwrap_or_else(|| self.error_to_value(error));
-                    self.stack.push(thrown);
+                    self.attach_stack(&mut error);
+                    let explicitly_thrown = error.thrown.is_some();
+                    if let Some(thrown) = error.thrown.take() {
+                        self.stack.push(*thrown);
+                    }
+                    failure = Some((error, explicitly_thrown));
                 }
             }
+            let error = failure.map(|(error, thrown)| if thrown { error.with_thrown(self.pop()) } else { error });
             if let Some(handler) = handler {
-                if let Some(thrown_at) = thrown_at {
-                    let thrown = self.pop();
+                if let Some(error) = error {
                     self.pop();
-                    self.enter_handler(&handler, thrown, thrown_at);
+                    self.enter_handler(&handler, error);
                     return None;
                 }
                 if handler.is_finally {
                     let result = self.pop();
                     let token = self.make_return_token(result);
-                    self.enter_handler(&handler, token, span);
+                    self.enter_handler(&handler, VmError::new("", span).with_thrown(token));
                     return None;
                 }
                 // A return skips catch unless an iterator hook threw.
@@ -2189,7 +2225,7 @@ impl Vm {
             self.close_upvalues(0);
             self.frames.clear();
             self.stack.clear();
-            return Some(if thrown_at.is_some() { GenRun::Threw(value) } else { GenRun::Done(value) });
+            return Some(error.map_or(GenRun::Done(value), GenRun::Threw));
         }
     }
 
@@ -2606,7 +2642,7 @@ impl Vm {
             }
             Value::Host(iv) => crate::bridge::host_call(self, &iv, args, span),
             Value::BoundMethod { receiver, method } => self.call_bound_method(*receiver, &method, args.to_vec(), span),
-            other => Err(VmError::new(format!("значение типа '{}' не является функцией", other.type_name()), span)),
+            other => Err(VmError::new(format!("'{}' не является функцией", other.type_name()), span)),
         }
     }
 
@@ -2825,7 +2861,7 @@ impl Vm {
             module_globals: self.module_globals.as_ref().map(Rc::downgrade),
         });
         self.stack.push(Value::Function(Rc::clone(&closure)));
-        self.frames.push(CallFrame { closure, ip: 0, base: 0, owner: None });
+        self.frames.push(CallFrame::new(closure, 0, None, None));
         self.run_loop()
     }
 
@@ -3013,7 +3049,7 @@ impl Vm {
             return Err(VmError::new("переполнение стека вызовов", span));
         }
         self.bind_args(&closure.proto, &args);
-        self.frames.push(CallFrame { closure, ip: 0, base: recv_idx, owner: Some(owner) });
+        self.frames.push(CallFrame::new(closure, recv_idx, Some(owner), Some(span)));
         Ok(())
     }
 
@@ -3114,9 +3150,7 @@ impl Vm {
             return Ok(());
         }
 
-        if let Value::Array(arr) = &receiver
-            && crate::methods::array_method_exists(name)
-        {
+        if let Value::Array(arr) = &receiver {
             let arr = Rc::clone(arr);
             let args: Vec<Value> = self.pop_args(argc);
             self.pop();
@@ -3125,9 +3159,7 @@ impl Vm {
             return Ok(());
         }
 
-        if let Value::Str(s) = &receiver
-            && crate::methods::string_method_exists(name)
-        {
+        if let Value::Str(s) = &receiver {
             let s = Rc::clone(s);
             let args: Vec<Value> = self.pop_args(argc);
             self.pop();
@@ -3445,7 +3477,9 @@ impl Vm {
                 self.stack.push(value);
                 Ok(())
             }
-            other => Err(VmError::new(format!("нельзя задать свойство '{name}' у типа '{}'", other.type_name()), span)),
+            other => {
+                Err(VmError::new(format!("Нельзя установить свойство '{name}' у типа '{}'", other.type_name()), span))
+            }
         }
     }
 
@@ -3798,10 +3832,6 @@ fn described(source: &yps_lexer::SourceFile, diagnostics: &[yps_lexer::Diagnosti
     diagnostics.iter().map(|diagnostic| format!("\n  {}", source.describe(diagnostic))).collect()
 }
 
-fn uncaught_message(value: &Value) -> String {
-    format!("Необработанное исключение: {value}")
-}
-
 #[cold]
 fn module_global_get(table: &std::rc::Weak<Globals>, name: &str) -> Option<Value> {
     table.upgrade()?.borrow().get(name).map(|(v, _)| v.clone())
@@ -3816,14 +3846,14 @@ fn module_global_define(table: &std::rc::Weak<Globals>, name: &str, value: Value
 
 #[cold]
 fn module_global_set(table: &std::rc::Weak<Globals>, name: &str, value: Value, span: Span) -> Result<(), VmError> {
-    let table = table.upgrade().ok_or_else(|| VmError::new(format!("переменная не определена: '{name}'"), span))?;
+    let table = table.upgrade().ok_or_else(|| VmError::new(format!("Переменная '{name}' не определена"), span))?;
     match table.borrow_mut().get_mut(name) {
-        Some((_, true)) => Err(VmError::new(format!("нельзя менять константу '{name}'"), span)),
+        Some((_, true)) => Err(VmError::new(format!("Нельзя изменить константу '{name}'"), span)),
         Some((slot, false)) => {
             *slot = value;
             Ok(())
         }
-        None => Err(VmError::new(format!("переменная не определена: '{name}'"), span)),
+        None => Err(VmError::new(format!("Переменная '{name}' не определена"), span)),
     }
 }
 
@@ -3841,7 +3871,7 @@ enum InheritedWrite {
 }
 
 pub(crate) fn report_async_error(source: &str, err: &VmError) {
-    eprintln!("необработанное исключение в '{source}': {}", err.message);
+    eprintln!("необработанное исключение в '{source}': {err}");
 }
 
 fn timer_callback(value: Option<Value>, fn_name: &str, span: Span) -> Result<Value, VmError> {
@@ -4143,6 +4173,6 @@ fn get_prop(obj: &Value, name: &str, span: Span) -> Result<Value, VmError> {
             }
             Ok(Value::Undefined)
         }
-        other => Err(VmError::new(format!("нельзя читать свойство '{name}' у типа '{}'", other.type_name()), span)),
+        other => Err(VmError::new(format!("Нельзя получить свойство у типа '{}'", other.type_name()), span)),
     }
 }

@@ -1399,13 +1399,13 @@ fn object_pattern_on_non_object_matches_interpreter() {
     ] {
         assert_same_as_interpreter(src, expected);
     }
-    for (src, vm_err, interp_err) in [
-        ("гыы {х} = 42;", "нельзя читать свойство 'х' у типа 'число'", "Нельзя получить свойство у типа 'число'"),
-        ("гыы {х} = ноль;", "нельзя читать свойство 'х' у типа 'нулл'", "Нельзя получить свойство у типа 'нулл'"),
-        ("гыы {длина, ...р} = \"abc\";", "Невозможно деструктурировать", "Невозможно деструктурировать"),
+    for (src, message) in [
+        ("гыы {х} = 42;", "Нельзя получить свойство у типа 'число'"),
+        ("гыы {х} = ноль;", "Нельзя получить свойство у типа 'нулл'"),
+        ("гыы {длина, ...р} = \"abc\";", "Невозможно деструктурировать"),
     ] {
-        assert!(run_err(src).contains(vm_err), "исходник: {src}");
-        assert!(run_interp_err(src).contains(interp_err), "исходник: {src}");
+        assert!(run_err(src).contains(message), "исходник: {src}");
+        assert!(run_interp_err(src).contains(message), "исходник: {src}");
     }
 }
 

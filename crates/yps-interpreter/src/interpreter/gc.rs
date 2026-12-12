@@ -296,7 +296,9 @@ impl Marker {
                 GenFrame::ForAwait { aiter, .. } => self.push_value(aiter),
                 GenFrame::Delegate { inner, .. } => self.work.push(Work::Iter(Rc::clone(inner))),
                 GenFrame::TryCatch { state, .. } => match state {
-                    TryState::FinallyAfterThrow(value) | TryState::FinallyAfterReturn(value) => self.push_value(value),
+                    TryState::FinallyAfterThrow(value, ..) | TryState::FinallyAfterReturn(value) => {
+                        self.push_value(value)
+                    }
                     TryState::Trying
                     | TryState::InCatch
                     | TryState::FinallyNormal

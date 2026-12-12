@@ -143,7 +143,7 @@ pub enum TryState {
     Trying,
     InCatch,
     FinallyNormal,
-    FinallyAfterThrow(Value),
+    FinallyAfterThrow(Value, yps_lexer::Span, Rc<[crate::error::Frame]>),
     FinallyAfterReturn(Value),
     FinallyAfterBreak(Option<String>),
     FinallyAfterContinue(Option<String>),

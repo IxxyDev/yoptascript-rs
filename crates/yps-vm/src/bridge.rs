@@ -835,11 +835,18 @@ pub fn host_delete(vm: &mut Vm, receiver: &IValue, key: &Value, span: Span) -> R
 }
 
 pub(crate) fn map_err(e: yps_interpreter::RuntimeError) -> VmError {
-    if let Some(thrown) = &e.thrown {
-        let vm_thrown = interp_to_vm(thrown).unwrap_or_else(|_| Value::Str(Rc::from(e.message.as_str())));
-        return VmError::new(e.message, e.span).with_thrown(vm_thrown);
+    let mut error = VmError::new(e.message, e.span);
+    error.stack = e.stack;
+    let mut cause = e.cause;
+    while let Some(previous) = cause {
+        error.causes.push(previous.message);
+        cause = previous.cause;
     }
-    VmError::new(e.message, e.span)
+    if let Some(thrown) = &e.thrown {
+        let vm_thrown = interp_to_vm(thrown).unwrap_or_else(|_| Value::Str(Rc::from(error.message.as_str())));
+        error = error.with_thrown(vm_thrown);
+    }
+    error
 }
 
 pub fn vm_to_interp(value: &Value, span: Span) -> Result<IValue, VmError> {
@@ -1047,13 +1054,18 @@ fn convert_to_interp(value: &Value, span: Span, seen: &mut HashSet<usize>) -> Re
 }
 
 fn to_runtime_error(e: &VmError, span: Span) -> yps_interpreter::RuntimeError {
-    match &e.thrown {
-        Some(t) => {
-            let it = vm_to_interp(t, span).unwrap_or(IValue::String(e.message.clone().into()));
-            yps_interpreter::RuntimeError::thrown(it, e.span)
-        }
-        None => yps_interpreter::RuntimeError::new(e.message.clone(), e.span),
-    }
+    let mut error = yps_interpreter::RuntimeError::new(e.message.clone(), e.span);
+    error.stack = e.stack.clone();
+    error.cause = e.causes.iter().rfold(None, |next, message| {
+        let mut cause = yps_interpreter::RuntimeError::new(message.clone(), e.span);
+        cause.cause = next;
+        Some(Box::new(cause))
+    });
+    error.thrown = e
+        .thrown
+        .as_deref()
+        .map(|t| Box::new(vm_to_interp(t, span).unwrap_or_else(|_| IValue::String(e.message.clone().into()))));
+    error
 }
 
 struct GeneratorMethod {

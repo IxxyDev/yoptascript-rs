@@ -1,5 +1,6 @@
 use std::fmt;
 
+use yps_interpreter::error::Frame;
 use yps_lexer::Span;
 
 #[derive(Debug, Clone)]
@@ -27,11 +28,26 @@ pub struct VmError {
     pub message: String,
     pub span: Span,
     pub thrown: Option<Box<crate::value::Value>>,
+    pub stack: Vec<Frame>,
+    pub(crate) causes: Vec<String>,
 }
 
 impl VmError {
     pub fn new(message: impl Into<String>, span: Span) -> Self {
-        Self { message: message.into(), span, thrown: None }
+        Self { message: message.into(), span, thrown: None, stack: Vec::new(), causes: Vec::new() }
+    }
+
+    pub(crate) fn thrown(value: crate::value::Value, span: Span) -> Self {
+        Self::new("", span).with_thrown(value)
+    }
+
+    pub(crate) fn into_reported(mut self) -> Self {
+        if self.message.is_empty()
+            && let Some(value) = &self.thrown
+        {
+            self.message = format!("Необработанное исключение: {value}");
+        }
+        self
     }
 
     pub fn with_thrown(mut self, value: crate::value::Value) -> Self {
@@ -42,7 +58,17 @@ impl VmError {
 
 impl fmt::Display for VmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.message)
+        if self.message.is_empty()
+            && let Some(value) = &self.thrown
+        {
+            write!(f, "Необработанное исключение: {value}")?;
+        } else {
+            f.write_str(&self.message)?;
+        }
+        for cause in &self.causes {
+            write!(f, "\n  причина: {cause}")?;
+        }
+        Ok(())
     }
 }
 

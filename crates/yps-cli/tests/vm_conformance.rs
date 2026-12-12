@@ -42,12 +42,12 @@ fn assert_conformant(file: &Path) {
     let interp = run_backend(file, false);
     let vm = run_backend(file, true);
     assert_eq!(interp.stdout, vm.stdout, "stdout бэкендов расходится для {}", file.display());
+    assert_eq!(interp.stderr, vm.stderr, "stderr бэкендов расходится для {}", file.display());
     assert_eq!(interp.code, vm.code, "коды выхода расходятся для {}: {}", file.display(), vm.stderr);
     if is_listed(file, PROGRAMS_THAT_FAIL) {
         assert_eq!(interp.code, Some(1), "программа должна завершиться ошибкой: {}", file.display());
     } else {
         assert_eq!(interp.code, Some(0), "программа завершилась с ошибкой: {}: {}", file.display(), interp.stderr);
-        assert_eq!(interp.stderr, vm.stderr, "stderr бэкендов расходится для {}", file.display());
     }
 }
 

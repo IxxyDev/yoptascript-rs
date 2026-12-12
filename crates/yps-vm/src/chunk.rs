@@ -173,6 +173,7 @@ pub enum Op {
 
     Throw,
     Rethrow,
+    FinallyEnd(usize),
     PushHandler(usize, bool),
     PopHandler,
 
@@ -271,6 +272,7 @@ impl Chunk {
             | Op::JumpIfTruePeek(t)
             | Op::JumpIfNullishPeek(t)
             | Op::JumpIfNotNullishPeek(t)
+            | Op::FinallyEnd(t)
             | Op::PushHandler(t, _)
             | Op::ForIterNext(t) => *t = target,
             other => panic!("patch_jump on non-jump op: {other:?}"),

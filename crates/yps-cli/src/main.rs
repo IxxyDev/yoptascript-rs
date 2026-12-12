@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use yps_interpreter::error::Frame;
 use yps_interpreter::{Interpreter, RuntimeError};
 use yps_lexer::{Diagnostic, Lexer, SourceFile, Sources};
 use yps_parser::{Parser, Program};
@@ -64,8 +65,12 @@ pub(crate) fn print_diagnostics(source: &SourceFile, diagnostics: &[Diagnostic])
 }
 
 pub(crate) fn print_runtime_error(e: &RuntimeError, locate: impl Fn(usize) -> String) {
-    eprintln!("{}: {e}", locate(e.span.start));
-    for frame in &e.stack {
+    print_error(e, e.span.start, &e.stack, locate);
+}
+
+fn print_error(message: impl std::fmt::Display, start: usize, stack: &[Frame], locate: impl Fn(usize) -> String) {
+    eprintln!("{}: {message}", locate(start));
+    for frame in stack {
         eprintln!("  в {}:{}", frame.name, locate(frame.span.start));
     }
 }
@@ -320,7 +325,16 @@ fn run_vm(
     });
     match outcome {
         Some(Ok(())) => Ok(()),
-        Some(Err(e)) => Err(Failure::error(format!("{}: {e}", locate(sources, main, e.span().start)))),
+        Some(Err(e)) => {
+            let locate = |offset| locate(sources, main, offset);
+            match e {
+                yps_vm::ExecError::Runtime(e) => {
+                    print_error(format_args!("Ошибка: {e}"), e.span.start, &e.stack, locate)
+                }
+                yps_vm::ExecError::Compile(e) => print_error(format_args!("Ошибка: {e}"), e.span.start, &[], locate),
+            }
+            Err(Failure::reported())
+        }
         None => {
             abandon_after_panic(vm);
             Err(Failure::internal("Внутренняя ошибка VM: выполнение прервано"))

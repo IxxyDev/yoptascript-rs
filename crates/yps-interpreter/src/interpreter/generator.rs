@@ -5,7 +5,7 @@ use yps_lexer::Span;
 use yps_parser::ast::{Block, Expr, Stmt};
 
 use crate::environment::Environment;
-use crate::error::RuntimeError;
+use crate::error::{Frame, RuntimeError};
 use crate::value::{BindTarget, GenFrame, GenState, IteratorState, LoopPhase, TryState, Value};
 
 use super::{ControlFlow, Interpreter};
@@ -14,7 +14,7 @@ pub(super) enum GenStep {
     Yielded(Value),
     Awaited(Value),
     Done(Value),
-    Threw(Value),
+    Threw(Value, Span, Rc<[Frame]>),
 }
 
 pub(crate) enum GenInput {
@@ -30,10 +30,16 @@ pub(crate) enum StepOutcome {
 }
 
 enum Unwind {
-    Throw(Value),
+    Throw(Value, Span, Rc<[Frame]>),
     Break(Option<String>),
     Continue(Option<String>),
     Return(Value),
+}
+
+impl Unwind {
+    fn thrown(value: Value, span: Span, interp: &Interpreter) -> Self {
+        Self::Throw(value, span, Rc::from(interp.snapshot_stack()))
+    }
 }
 
 fn targets(frame: &Option<String>, want: &Option<String>) -> bool {
@@ -104,13 +110,13 @@ pub(crate) fn step_generator(
             g.pending_bind = None;
             g.pending_send = None;
             g.pending_return = false;
-            pump_with_unwind(interp, g, Unwind::Throw(v), span)
+            let unwind = Unwind::thrown(v, span, interp);
+            pump_with_unwind(interp, g, unwind, span)
         }
     };
     if let Err(e) = &mut result {
         e.attach_stack(interp.snapshot_stack());
     }
-    let gen_stack = if matches!(result, Ok(GenStep::Threw(_))) { interp.snapshot_stack() } else { Vec::new() };
     interp.pop_frame();
     interp.call_stack = saved_stack;
     g.env = std::mem::replace(&mut interp.env, saved_env);
@@ -123,9 +129,9 @@ pub(crate) fn step_generator(
             g.completed = true;
             Ok(StepOutcome::Done(v))
         }
-        GenStep::Threw(v) => {
+        GenStep::Threw(v, thrown_at, stack) => {
             g.completed = true;
-            Err(RuntimeError::thrown_with_stack(v, span, gen_stack))
+            Err(RuntimeError::thrown_with_stack(v, thrown_at, stack.to_vec()))
         }
     }
 }
@@ -181,11 +187,12 @@ fn apply_bind(env: &mut Environment, target: BindTarget, sent: Value) {
 fn route_throw(
     interp: &mut Interpreter,
     g: &mut GenState,
-    e: RuntimeError,
+    mut e: RuntimeError,
     span: Span,
 ) -> Result<Option<GenStep>, RuntimeError> {
-    if let Some(thrown) = e.thrown.clone() {
-        return unwind(interp, g, Unwind::Throw(*thrown), span);
+    if let Some(thrown) = e.thrown.take() {
+        e.attach_stack(interp.snapshot_stack());
+        return unwind(interp, g, Unwind::Throw(*thrown, e.span, Rc::from(e.stack)), span);
     }
     if !g.frames.iter().any(|f| matches!(f, GenFrame::TryCatch { .. })) {
         return Err(e);
@@ -196,7 +203,8 @@ fn route_throw(
         Value::String(crate::symbols::ERROR_NAME.to_string().into()),
     );
     map.insert(crate::symbols::ERROR_MESSAGE_FIELD.to_string(), Value::String(e.message.clone().into()));
-    unwind(interp, g, Unwind::Throw(Value::object(map)), span)
+    let thrown = Unwind::thrown(Value::object(map), e.span, interp);
+    unwind(interp, g, thrown, span)
 }
 
 fn pump(interp: &mut Interpreter, g: &mut GenState, span: Span) -> Result<GenStep, RuntimeError> {
@@ -449,9 +457,9 @@ fn pump(interp: &mut Interpreter, g: &mut GenState, span: Span) -> Result<GenSte
                     TryState::FinallyNormal => {
                         g.frames.pop();
                     }
-                    TryState::FinallyAfterThrow(v) => {
+                    TryState::FinallyAfterThrow(v, thrown_at, stack) => {
                         g.frames.pop();
-                        if let Some(step) = unwind(interp, g, Unwind::Throw(v), span)? {
+                        if let Some(step) = unwind(interp, g, Unwind::Throw(v, thrown_at, stack), span)? {
                             return Ok(step);
                         }
                     }
@@ -765,10 +773,10 @@ fn step_block_stmt(
             }
             Ok(None)
         }
-        Stmt::Throw { value, span: ts } => {
+        Stmt::Throw { value, span: thrown_at } => {
             let val = interp.eval_expr(value)?;
-            let _ = ts;
-            if let Some(step) = unwind(interp, g, Unwind::Throw(val), span)? {
+            let thrown = Unwind::thrown(val, *thrown_at, interp);
+            if let Some(step) = unwind(interp, g, thrown, span)? {
                 return Ok(Some(step));
             }
             Ok(None)
@@ -818,8 +826,9 @@ fn step_block_stmt(
                     }
                     Ok(None)
                 }
-                Some(ControlFlow::Throw(v, _)) => {
-                    if let Some(step) = unwind(interp, g, Unwind::Throw(v), span)? {
+                Some(ControlFlow::Throw(v, thrown_at)) => {
+                    let thrown = Unwind::thrown(v, thrown_at, interp);
+                    if let Some(step) = unwind(interp, g, thrown, span)? {
                         return Ok(Some(step));
                     }
                     Ok(None)
@@ -850,7 +859,7 @@ fn unwind(
     loop {
         let Some(top) = g.frames.last_mut() else {
             return match kind {
-                Unwind::Throw(v) => Ok(Some(GenStep::Threw(v))),
+                Unwind::Throw(v, thrown_at, stack) => Ok(Some(GenStep::Threw(v, thrown_at, stack))),
                 Unwind::Return(v) => Ok(Some(GenStep::Done(v))),
                 Unwind::Break(label) => Err(RuntimeError::new(
                     label.map_or_else(|| "'харэ' вне цикла".to_string(), |l| format!("Метка '{l}' не найдена")),
@@ -865,7 +874,7 @@ fn unwind(
 
         match top {
             GenFrame::TryCatch { state, catch_param, catch_body, finally_body } => match &kind {
-                Unwind::Throw(v) => match state {
+                Unwind::Throw(v, thrown_at, stack) => match state {
                     TryState::Trying => {
                         if let Some(cb) = catch_body.clone() {
                             *state = TryState::InCatch;
@@ -878,7 +887,7 @@ fn unwind(
                             g.frames.push(GenFrame::Block { stmts: cb, idx: 0, owns_scope: false, label: None });
                             return Ok(None);
                         } else if let Some(fb) = finally_body.clone() {
-                            *state = TryState::FinallyAfterThrow(v.clone());
+                            *state = TryState::FinallyAfterThrow(v.clone(), *thrown_at, Rc::clone(stack));
                             interp.env.pop_scope();
                             interp.env.mark_tdz(crate::resolver::lexical_declarations(&fb));
                             g.frames.push(GenFrame::Block { stmts: fb, idx: 0, owns_scope: false, label: None });
@@ -891,7 +900,7 @@ fn unwind(
                     }
                     TryState::InCatch => {
                         if let Some(fb) = finally_body.clone() {
-                            *state = TryState::FinallyAfterThrow(v.clone());
+                            *state = TryState::FinallyAfterThrow(v.clone(), *thrown_at, Rc::clone(stack));
                             interp.env.pop_scope();
                             interp.env.mark_tdz(crate::resolver::lexical_declarations(&fb));
                             g.frames.push(GenFrame::Block { stmts: fb, idx: 0, owns_scope: false, label: None });
@@ -999,7 +1008,7 @@ fn unwind(
                 let closed = crate::stdlib::iterator::close_shared(interp, &iter, span);
                 interp.env.pop_scope();
                 if let Err(e) = closed
-                    && !matches!(&kind, Unwind::Throw(_))
+                    && !matches!(&kind, Unwind::Throw(..))
                 {
                     return route_throw(interp, g, e, span);
                 }
@@ -1067,13 +1076,14 @@ fn unwind(
                             }
                         }
                     }
-                    Unwind::Throw(v) => {
+                    Unwind::Throw(v, _, _) => {
                         let outcome = match delegate_step(interp, &inner_rc, GenInput::Throw(v.clone()), span) {
                             Ok(o) => o,
-                            Err(e) => {
-                                if let Some(thrown) = e.thrown.as_deref() {
+                            Err(mut e) => {
+                                if let Some(thrown) = e.thrown.take() {
                                     g.frames.pop();
-                                    kind = Unwind::Throw(thrown.clone());
+                                    e.attach_stack(interp.snapshot_stack());
+                                    kind = Unwind::Throw(*thrown, e.span, Rc::from(e.stack));
                                     continue;
                                 }
                                 return Err(e);

@@ -531,12 +531,14 @@ impl Compiler {
 
             let finally_throw = self.here();
             self.cur().chunk.patch_jump(outer_push, finally_throw);
+            let finally_end = self.emit(Op::FinallyEnd(0), span);
             self.push_temp(span);
             self.compile_block_scoped(finally_block.unwrap())?;
             self.cur().locals.pop();
             self.emit(Op::Rethrow, span);
 
             let end = self.here();
+            self.cur().chunk.patch_jump(finally_end, end);
             self.cur().chunk.patch_jump(end_jump, end);
         }
         Ok(())
