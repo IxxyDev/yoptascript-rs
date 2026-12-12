@@ -527,6 +527,9 @@ pub fn call_bridged(vm: &mut Vm, name: &str, args: Vec<Value>, span: Span) -> Re
     if let Some(res) = try_object_state_op(name, &args) {
         return res;
     }
+    if matches!(name, "Кент.прототип" | "Отражение.прототипОт") {
+        vm.class_prototypes_used = true;
+    }
     if let Some(res) = try_class_prototype_op(name, &args) {
         vm.class_prototypes_used = true;
         return res;
