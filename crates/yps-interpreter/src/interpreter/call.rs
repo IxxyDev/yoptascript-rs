@@ -97,15 +97,19 @@ impl Interpreter {
                 let env = Rc::clone(&func.env);
                 let is_generator = func.is_generator;
                 let is_async = func.is_async;
+                let is_arrow = func.is_arrow;
                 drop(func);
+                let this = self.pending_call_this.take();
                 if self.call_stack.len() >= super::MAX_CALL_DEPTH {
                     return Err(RuntimeError::new("Превышена максимальная глубина рекурсии", span));
                 }
                 let saved_env = self.env.clone();
                 self.env = Environment::from_snapshot(env, self.env.registry());
                 let slotted = self.push_scope_keyed(body.span.start);
-                if let Some(this) = self.pending_call_this.take() {
-                    self.env.define(symbols::THIS, this, false);
+                if !is_arrow {
+                    self.env.define(symbols::THIS, this.unwrap_or(Value::Undefined), false);
+                } else if self.env.get(symbols::THIS).is_none() {
+                    self.env.define(symbols::THIS, Value::Undefined, false);
                 }
 
                 if let Err(e) = self.bind_params(&params, &args, true, span) {

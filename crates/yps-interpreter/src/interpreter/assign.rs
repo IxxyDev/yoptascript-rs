@@ -398,7 +398,7 @@ impl Interpreter {
         if !property.starts_with('#') {
             return Ok(());
         }
-        let in_method = self.env.get(symbols::THIS).is_some();
+        let in_method = self.env.get(symbols::THIS).is_some_and(|value| !matches!(value, Value::Undefined));
         if !in_method {
             return Err(RuntimeError::new(
                 format!("Нельзя обращаться к приватному полю '{property}' за пределами класса"),

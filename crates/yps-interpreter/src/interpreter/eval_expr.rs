@@ -244,6 +244,9 @@ impl Interpreter {
                     }
                     let func = self.eval_member(obj.clone(), &property.name, *span)?;
                     let arg_values = self.eval_args(args)?;
+                    if matches!(&func, Value::Function(fdata) if fdata.is_arrow) {
+                        return self.call_function(func, arg_values, *span);
+                    }
                     match &obj {
                         Value::Object(_) => {
                             self.call_object_method(obj.clone(), &func, &property.name, arg_values, *span)
@@ -883,6 +886,9 @@ impl Interpreter {
         let Some(Value::Function(fdata)) = func else {
             return Ok(None);
         };
+        if fdata.is_arrow {
+            return self.call_function(Value::Function(fdata), args, span).map(Some);
+        }
         let res = self.call_method_with_this(
             Rc::clone(&fdata.name),
             &fdata.params,

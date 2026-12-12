@@ -335,6 +335,19 @@ fn private_field_access_outside_class_fails() {
 }
 
 #[test]
+fn private_assignment_from_unbound_function_fails() {
+    let err = run_code_err(
+        r#"
+        клёво Кошелёк { #бабки = 500; }
+        гыы к = захуярить Кошелёк();
+        йопта поменять() { к.#бабки = 0; }
+        поменять();
+        "#,
+    );
+    assert!(err.message.contains("приватному полю"));
+}
+
+#[test]
 fn private_field_declaration() {
     let i = run_code(
         r#"

@@ -1281,6 +1281,7 @@ impl Vm {
                 }
                 let args = self.pop_args(argc);
                 let base = self.stack.len() - 1;
+                self.stack[base] = Value::Undefined;
                 self.bind_args(&closure.proto, &args);
                 self.frames.push(CallFrame { closure, ip: 0, base, owner: None });
                 Ok(())
