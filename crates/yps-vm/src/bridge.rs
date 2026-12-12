@@ -46,7 +46,9 @@ const HOST_CONSTRUCTORS: &[&str] = &[
 
 pub(crate) const IDENTITY_CACHE_PRUNE_THRESHOLD: usize = 1024;
 
+#[derive(Clone)]
 enum CacheKeepalive {
+    Generator(Weak<RefCell<crate::value::GenState>>),
     Array(Weak<RefCell<crate::value::ArrayStore>>),
     Object(Weak<RefCell<ObjMap>>),
 }
@@ -54,6 +56,7 @@ enum CacheKeepalive {
 impl CacheKeepalive {
     fn is_alive(&self) -> bool {
         match self {
+            CacheKeepalive::Generator(w) => w.strong_count() > 0,
             CacheKeepalive::Array(w) => w.strong_count() > 0,
             CacheKeepalive::Object(w) => w.strong_count() > 0,
         }
@@ -61,6 +64,7 @@ impl CacheKeepalive {
 
     fn upgrade(&self) -> Option<Value> {
         match self {
+            CacheKeepalive::Generator(w) => w.upgrade().map(Value::Generator),
             CacheKeepalive::Array(w) => w.upgrade().map(Value::Array),
             CacheKeepalive::Object(w) => w.upgrade().map(Value::Object),
         }
@@ -68,6 +72,7 @@ impl CacheKeepalive {
 }
 
 enum Snapshot {
+    Generator,
     Array(Vec<IValue>),
     Object { map: indexmap::IndexMap<String, IValue>, frozen: bool, sealed: bool, extensible: bool },
 }
@@ -89,11 +94,10 @@ thread_local! {
     static ANCHORS: RefCell<HashMap<usize, (IValue, Value)>> = RefCell::new(HashMap::new());
     static SYNCED_AT: RefCell<HashMap<usize, u64>> = RefCell::new(HashMap::new());
     static RECORDING: Cell<bool> = const { Cell::new(true) };
-    static GENERATOR_STORES: RefCell<HashMap<usize, IValue>> = RefCell::new(HashMap::new());
     static OPAQUE_STORES: RefCell<Vec<IValue>> = const { RefCell::new(Vec::new()) };
-    static GENERATOR_BY_STORE: RefCell<HashMap<usize, Value>> = RefCell::new(HashMap::new());
+    static OPAQUE_BY_STORE: RefCell<HashMap<usize, Value>> = RefCell::new(HashMap::new());
     static CROSSING_DEPTH: Cell<usize> = const { Cell::new(0) };
-    static CALLBACKS: RefCell<HashMap<usize, Weak<VmCallback>>> = RefCell::new(HashMap::new());
+    static CALLBACKS: RefCell<HashMap<CallbackKey, Weak<VmCallback>>> = RefCell::new(HashMap::new());
 }
 
 const STACK_RED_ZONE: usize = 256 * 1024;
@@ -196,11 +200,7 @@ fn prune_identity_cache(cache: &mut HashMap<usize, (CacheKeepalive, IValue)>) {
 
 fn store_identity(ptr: usize, keepalive: CacheKeepalive, value: IValue) {
     if let Some(store) = store_ptr(&value) {
-        let reverse = match &keepalive {
-            CacheKeepalive::Array(w) => CacheKeepalive::Array(Weak::clone(w)),
-            CacheKeepalive::Object(w) => CacheKeepalive::Object(Weak::clone(w)),
-        };
-        VM_BY_STORE.with(|m| m.borrow_mut().insert(store, reverse));
+        VM_BY_STORE.with(|m| m.borrow_mut().insert(store, keepalive.clone()));
     }
     IDENTITY_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
@@ -506,7 +506,7 @@ pub(crate) fn mark_bridge_roots(marker: &mut crate::gc::Marker) {
             marker.push_value(value);
         }
     });
-    GENERATOR_BY_STORE.with(|m| {
+    OPAQUE_BY_STORE.with(|m| {
         for value in m.borrow().values() {
             marker.push_value(value);
         }
@@ -1013,7 +1013,7 @@ fn convert_to_interp(value: &Value, span: Span, seen: &mut HashSet<usize>) -> Re
         other => {
             let store = IValue::object(indexmap::IndexMap::new());
             if let Some(ptr) = store_ptr(&store) {
-                GENERATOR_BY_STORE.with(|m| m.borrow_mut().insert(ptr, other.clone()));
+                OPAQUE_BY_STORE.with(|m| m.borrow_mut().insert(ptr, other.clone()));
                 OPAQUE_STORES.with(|m| m.borrow_mut().push(store.clone()));
             }
             Ok(store)
@@ -1031,52 +1031,72 @@ fn to_runtime_error(e: &VmError, span: Span) -> yps_interpreter::RuntimeError {
     }
 }
 
-type GeneratorStep = fn(&mut Vm, &Rc<RefCell<crate::value::GenState>>, Value, Span) -> Result<Value, VmError>;
+struct GeneratorMethod {
+    generator: Weak<RefCell<crate::value::GenState>>,
+    name: Rc<str>,
+}
 
-fn generator_method(generator: &Rc<RefCell<crate::value::GenState>>, step: GeneratorStep) -> IValue {
-    let held = Rc::clone(generator);
-    let marker = yps_interpreter::host_callback::register(Box::new(move |iargs, span| {
-        let _ = yps_interpreter::host_callback::take_call_this();
-        let vm: &mut Vm = unsafe { &mut *active_vm(span)? };
-        let sent = match iargs.first() {
-            Some(arg) => interp_to_vm(arg).map_err(|m| yps_interpreter::RuntimeError::new(m, span))?,
-            None => Value::Undefined,
-        };
-        let result = step(vm, &held, sent, span).map_err(|e| to_runtime_error(&e, span))?;
+impl GeneratorMethod {
+    fn bind(&self) -> Result<Value, String> {
+        let generator = self.generator.upgrade().ok_or("генератор уже недоступен")?;
+        Ok(Value::BoundMethod { receiver: Box::new(Value::Generator(generator)), method: Rc::clone(&self.name) })
+    }
+}
+
+impl HostCallback for GeneratorMethod {
+    fn call(&self, _: Option<IValue>, args: Vec<IValue>, span: Span) -> Result<IValue, yps_interpreter::RuntimeError> {
+        let method = self.bind().map_err(|m| yps_interpreter::RuntimeError::new(m, span))?;
+        let vm = unsafe { &mut *active_vm(span)? };
+        let sent = args
+            .first()
+            .map(interp_to_vm)
+            .transpose()
+            .map_err(|m| yps_interpreter::RuntimeError::new(m, span))?
+            .unwrap_or(Value::Undefined);
+        let result = vm.call_value(method, None, &[sent], span).map_err(|e| to_runtime_error(&e, span))?;
         vm_to_interp(&result, span).map_err(|e| yps_interpreter::RuntimeError::new(e.message, span))
-    }));
-    IValue::BuiltinFunction(marker)
+    }
 }
 
 fn generator_to_interp(generator: &Rc<RefCell<crate::value::GenState>>) -> IValue {
     let key = Rc::as_ptr(generator) as usize;
-    if let Some(store) = GENERATOR_STORES.with(|m| m.borrow().get(&key).cloned()) {
-        return store;
-    }
-    let mut protocol = indexmap::IndexMap::new();
-    protocol.insert("следующий".to_string(), generator_method(generator, Vm::gen_next));
-    protocol.insert("вернуть".to_string(), generator_method(generator, Vm::gen_return));
-    let store = IValue::object(protocol);
-    GENERATOR_STORES.with(|m| m.borrow_mut().insert(key, store.clone()));
-    if let Some(ptr) = store_ptr(&store) {
-        GENERATOR_BY_STORE.with(|m| m.borrow_mut().insert(ptr, Value::Generator(Rc::clone(generator))));
-    }
+    let store = cached_identity(key).unwrap_or_else(|| {
+        let mut protocol = indexmap::IndexMap::new();
+        for name in ["следующий", "вернуть"] {
+            let method = GeneratorMethod { generator: Rc::downgrade(generator), name: Rc::from(name) };
+            protocol.insert(name.to_string(), IValue::HostCallback(Rc::new(method)));
+        }
+        let store = IValue::object(protocol);
+        store_identity(key, CacheKeepalive::Generator(Rc::downgrade(generator)), store.clone());
+        store
+    });
+    record_crossing(Value::Generator(Rc::clone(generator)), store.clone(), Snapshot::Generator);
     store
+}
+
+#[derive(Eq, Hash, PartialEq)]
+pub(crate) enum CallbackKey {
+    Pointer(usize),
+    GeneratorMethod(usize, Rc<str>),
 }
 
 struct VmCallback(Value);
 
 impl VmCallback {
-    fn identity(callee: &Value) -> Option<usize> {
+    fn identity(callee: &Value) -> Option<CallbackKey> {
         match callee {
-            Value::Function(closure) => Some(Rc::as_ptr(closure) as usize),
-            Value::Class(class) => Some(Rc::as_ptr(class) as usize),
+            Value::Function(closure) => Some(CallbackKey::Pointer(Rc::as_ptr(closure) as usize)),
+            Value::Class(class) => Some(CallbackKey::Pointer(Rc::as_ptr(class) as usize)),
+            Value::BoundMethod { receiver, method } => match receiver.as_ref() {
+                Value::Generator(g) => Some(CallbackKey::GeneratorMethod(Rc::as_ptr(g) as usize, Rc::clone(method))),
+                _ => None,
+            },
             _ => None,
         }
     }
 
-    fn key(&self) -> usize {
-        Self::identity(&self.0).unwrap_or(std::ptr::from_ref(self) as usize)
+    fn key(&self) -> CallbackKey {
+        Self::identity(&self.0).unwrap_or(CallbackKey::Pointer(std::ptr::from_ref(self) as usize))
     }
 }
 
@@ -1148,9 +1168,13 @@ pub fn interp_to_vm(value: &IValue) -> Result<Value, String> {
         IValue::Null => Ok(Value::Null),
         IValue::Undefined => Ok(Value::Undefined),
         IValue::BuiltinFunction(name) => Ok(Value::Builtin(Rc::from(name.as_str()))),
-        IValue::HostCallback(callback) => Ok((callback.as_ref() as &dyn std::any::Any)
-            .downcast_ref::<VmCallback>()
-            .map_or_else(|| Value::Host(value.clone()), |vm_callback| vm_callback.0.clone())),
+        IValue::HostCallback(callback) => {
+            let callback = callback.as_ref() as &dyn std::any::Any;
+            if let Some(method) = callback.downcast_ref::<GeneratorMethod>() {
+                return method.bind();
+            }
+            Ok(callback.downcast_ref::<VmCallback>().map_or_else(|| Value::Host(value.clone()), |cb| cb.0.clone()))
+        }
         IValue::RegExp(re) => Ok(Value::RegExp {
             pattern: Rc::from(re.pattern.as_str()),
             flags: Rc::from(re.flags.as_str()),
@@ -1161,9 +1185,9 @@ pub fn interp_to_vm(value: &IValue) -> Result<Value, String> {
             if let Some(known) = vm_value_of_store(value) {
                 return Ok(known);
             }
-            let generator = store_ptr(value).and_then(|ptr| GENERATOR_BY_STORE.with(|m| m.borrow().get(&ptr).cloned()));
-            if let Some(generator) = generator {
-                return Ok(generator);
+            let opaque = store_ptr(value).and_then(|ptr| OPAQUE_BY_STORE.with(|m| m.borrow().get(&ptr).cloned()));
+            if let Some(opaque) = opaque {
+                return Ok(opaque);
             }
             let filled = new_vm_value_for_store(value);
             if filled.is_err()

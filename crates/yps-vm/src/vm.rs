@@ -1339,6 +1339,14 @@ impl Vm {
         match receiver {
             Value::Str(s) => crate::methods::call_string(self, s, method, args, span),
             Value::Array(rc) => crate::methods::call_array(self, rc, method, args, span),
+            Value::Generator(generator) => {
+                let sent = args.into_iter().next().unwrap_or(Value::Undefined);
+                match method {
+                    "следующий" => self.gen_next(&generator, sent, span),
+                    "вернуть" => self.gen_return(&generator, sent, span),
+                    _ => Err(VmError::new(format!("у генератора нет метода '{method}'"), span)),
+                }
+            }
             other => Err(VmError::new(format!("значение типа '{}' не является функцией", other.type_name()), span)),
         }
     }

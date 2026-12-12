@@ -1443,6 +1443,46 @@ fn bridge_identity_cache_stays_bounded() {
 }
 
 #[test]
+fn generator_protocol_keeps_reflective_changes_across_crossings() {
+    let source = r#"
+        пиздюли числа() { поебалу 1; }
+        гыы г = числа();
+        Отражение.установить(г, "следующий", () => ({значение: 42, готово: лож}));
+        Отражение.удалить(г, "вернуть");
+        сказать(Отражение.есть(г, "вернуть"), Итератор.от(г).следующий().значение);
+    "#;
+    assert_eq!(run(source), "false 42\n");
+}
+
+#[test]
+fn generator_protocol_methods_preserve_identity_as_map_keys() {
+    let source = r#"
+        пиздюли числа() { поебалу 1; }
+        гыы г = числа();
+        гыы шаг = Отражение.получить(г, "следующий");
+        гыы конец = Отражение.получить(г, "вернуть");
+        гыы м = Карта();
+        м.поставить(шаг, 42);
+        м.поставить(конец, 43);
+        сказать(м.взять(шаг), м.взять(конец), шаг().значение, конец().готово);
+    "#;
+    assert_eq!(run(source), "42 43 1 true\n");
+}
+
+#[test]
+fn bridge_prunes_unused_generator_protocols_without_vm_allocations() {
+    run(r#"
+        пиздюли числа() { поебалу 1; }
+        гыы м = Карта();
+        го (гыы и = 0; и < 4096; и++) {
+            м.поставить(0, числа());
+            м.удалить(0);
+        }
+        "#);
+    assert!(crate::bridge::identity_cache_len() <= 2 * crate::bridge::IDENTITY_CACHE_PRUNE_THRESHOLD);
+}
+
+#[test]
 fn bridge_identity_cache_threshold_grows_for_many_live_objects() {
     run(r#"
         гыы хранилище = [];
