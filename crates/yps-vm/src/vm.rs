@@ -1097,6 +1097,14 @@ impl Vm {
                     self.super_call(owner, this, args, span)?;
                     self.stack.push(Value::Undefined);
                 }
+                Op::SuperClass => {
+                    let parent = self.frames[frame_idx]
+                        .owner
+                        .as_ref()
+                        .and_then(|owner| owner.parent.clone())
+                        .ok_or_else(|| VmError::new("'яга' (super) используется вне класса-наследника", span))?;
+                    self.stack.push(Value::Class(parent));
+                }
                 Op::SuperGet(idx) => {
                     let name = self.const_str(chunk, idx);
                     let this = self.stack[base].clone();

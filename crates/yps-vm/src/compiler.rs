@@ -1955,7 +1955,7 @@ impl Compiler {
                 Ok(())
             }
             Expr::Member { object, property, .. } => {
-                self.compile_expr(object)?;
+                self.compile_member_assignment_base(object)?;
                 self.compile_expr(rhs)?;
                 let idx = self.str_const(&property.name);
                 self.emit(Op::SetProp(idx), span);
@@ -1972,6 +1972,18 @@ impl Compiler {
         }
     }
 
+    fn compile_member_assignment_base(&mut self, object: &Expr) -> Result<(), CompileError> {
+        if let Expr::Super { span } = object {
+            if !self.in_method() {
+                return Err(CompileError::new("'яга' (super) используется вне класса-наследника", *span));
+            }
+            self.emit(Op::SuperClass, *span);
+            Ok(())
+        } else {
+            self.compile_expr(object)
+        }
+    }
+
     fn compile_destructure_target(&mut self, target: &Expr, span: Span) -> Result<(), CompileError> {
         match target {
             Expr::Grouping { expr, .. } => self.compile_destructure_target(expr, span),
@@ -1981,7 +1993,7 @@ impl Compiler {
                 Ok(())
             }
             Expr::Member { object, property, .. } => {
-                self.compile_expr(object)?;
+                self.compile_member_assignment_base(object)?;
                 self.emit(Op::Pick(1), span);
                 let idx = self.str_const(&property.name);
                 self.emit(Op::SetProp(idx), span);
@@ -2104,7 +2116,7 @@ impl Compiler {
                 Ok(())
             }
             Expr::Member { object, property, .. } => {
-                self.compile_expr(object)?;
+                self.compile_member_assignment_base(object)?;
                 self.emit(Op::Dup, span);
                 let idx = self.str_const(&property.name);
                 self.emit(Op::GetProp(idx), span);
@@ -2141,7 +2153,7 @@ impl Compiler {
         let (write, leftovers) = match lhs {
             Expr::Grouping { expr, .. } => return self.compile_logical_assign(op, expr, rhs, span),
             Expr::Member { object, property, .. } => {
-                self.compile_expr(object)?;
+                self.compile_member_assignment_base(object)?;
                 self.emit(Op::Dup, span);
                 let idx = self.str_const(&property.name);
                 self.emit(Op::GetProp(idx), span);

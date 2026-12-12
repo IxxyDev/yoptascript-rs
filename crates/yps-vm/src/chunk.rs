@@ -224,6 +224,7 @@ pub enum Op {
     Instanceof,
     SuperCall(u16),
     SuperCallSpread,
+    SuperClass,
     SuperGet(ConstIdx),
     SuperInvoke(ConstIdx, u16),
     SuperInvokeSpread(ConstIdx),
