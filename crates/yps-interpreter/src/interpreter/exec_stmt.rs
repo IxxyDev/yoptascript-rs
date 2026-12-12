@@ -250,10 +250,8 @@ impl Interpreter {
                                 _ => finally_err,
                             });
                         }
-                        Ok(Some(cf @ (ControlFlow::Return(_) | ControlFlow::Throw(..)))) => {
-                            return Ok(Some(cf));
-                        }
-                        _ => {}
+                        Ok(Some(cf)) => return Ok(Some(cf)),
+                        Ok(None) => {}
                     }
                 }
 

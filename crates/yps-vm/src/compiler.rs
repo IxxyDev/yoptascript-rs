@@ -30,6 +30,7 @@ struct Local {
 
 struct LoopCtx {
     locals_count: usize,
+    for_of_len: usize,
     break_jumps: Vec<usize>,
     continue_jumps: Vec<usize>,
     label: Option<String>,
@@ -85,6 +86,7 @@ struct FnState {
 struct TryCtx {
     handler_count: usize,
     finally: Option<Block>,
+    locals_len: usize,
     loops_len: usize,
     for_of_len: usize,
 }
@@ -483,7 +485,14 @@ impl Compiler {
         let handler_count = usize::from(has_finally) + usize::from(has_catch);
         let loops_len = self.cur().loops.len();
         let for_of_len = self.cur().for_of_handles.len();
-        self.cur().try_ctxs.push(TryCtx { handler_count, finally: finally_block.cloned(), loops_len, for_of_len });
+        let locals_len = self.cur().locals.len();
+        self.cur().try_ctxs.push(TryCtx {
+            handler_count,
+            finally: finally_block.cloned(),
+            locals_len,
+            loops_len,
+            for_of_len,
+        });
 
         let outer_push = if has_finally { Some(self.emit(Op::PushHandler(0, true), span)) } else { None };
         let inner_push = if has_catch { Some(self.emit(Op::PushHandler(0, false), span)) } else { None };
@@ -497,6 +506,7 @@ impl Compiler {
         if let Some(inner_push) = inner_push {
             let catch_start = self.here();
             self.cur().chunk.patch_jump(inner_push, catch_start);
+            self.cur().try_ctxs.last_mut().expect("try context").handler_count = usize::from(has_finally);
             self.begin_scope();
             if let Some(param) = catch_param {
                 self.add_local(&param.name, false);
@@ -1245,9 +1255,10 @@ impl Compiler {
             self.cur().pending_label = Some(label.to_string());
             return self.compile_stmt(body);
         }
-        let locals_count = self.cur().locals.len();
-        self.cur().loops.push(LoopCtx {
-            locals_count,
+        let state = self.cur();
+        state.loops.push(LoopCtx {
+            locals_count: state.locals.len(),
+            for_of_len: state.for_of_handles.len(),
             break_jumps: Vec::new(),
             continue_jumps: Vec::new(),
             label: Some(label.to_string()),
@@ -1268,8 +1279,10 @@ impl Compiler {
     }
 
     fn push_loop(&mut self, locals_count: usize, label: Option<String>) {
-        self.cur().loops.push(LoopCtx {
+        let state = self.cur();
+        state.loops.push(LoopCtx {
             locals_count,
+            for_of_len: state.for_of_handles.len(),
             break_jumps: Vec::new(),
             continue_jumps: Vec::new(),
             label,
@@ -1402,7 +1415,7 @@ impl Compiler {
                 return Err(CompileError::new(msg, span));
             }
         };
-        self.emit_try_exits_crossing(idx, span)?;
+        self.emit_loop_exits(idx, span)?;
         let target_count = self.cur().loops[idx].locals_count;
         self.pop_locals_to(target_count, span);
         let jump = self.emit(Op::Jump(0), span);
@@ -1410,17 +1423,10 @@ impl Compiler {
         Ok(())
     }
 
-    fn emit_try_exits_crossing(&mut self, loop_idx: usize, span: Span) -> Result<(), CompileError> {
-        let crossed: Vec<usize> = self
-            .cur()
-            .try_ctxs
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, t)| t.loops_len > loop_idx)
-            .map(|(i, _)| i)
-            .collect();
-        self.emit_try_exits(&crossed, span)
+    fn emit_loop_exits(&mut self, loop_idx: usize, span: Span) -> Result<(), CompileError> {
+        let crossed = self.cur_ref().try_ctxs.iter().rev().take_while(|t| t.loops_len > loop_idx).count();
+        let keep = self.cur_ref().loops[loop_idx].for_of_len;
+        self.emit_control_exits(crossed, keep, span)
     }
 
     fn emit_for_of_closes(&mut self, keep: usize, span: Span) {
@@ -1433,33 +1439,49 @@ impl Compiler {
     }
 
     fn emit_return_exits(&mut self, span: Span) -> Result<(), CompileError> {
-        let handles = self.cur().for_of_handles.clone();
-        for i in (0..self.cur().try_ctxs.len()).rev() {
-            let keep = self.cur().try_ctxs[i].for_of_len;
-            self.emit_for_of_closes(keep, span);
-            self.emit_try_exits(&[i], span)?;
+        let crossed = self.cur_ref().try_ctxs.len();
+        if crossed == 0 {
+            return self.emit_control_exits(crossed, 0, span);
         }
-        self.emit_for_of_closes(0, span);
-        self.cur().for_of_handles = handles;
-        Ok(())
+        self.push_temp(span);
+        let result = self.emit_control_exits(crossed, 0, span);
+        self.cur().locals.pop();
+        result
     }
 
-    fn emit_try_exits(&mut self, indices: &[usize], span: Span) -> Result<(), CompileError> {
-        let saved: Vec<TryCtx> = std::mem::take(&mut self.cur().try_ctxs);
+    fn emit_control_exits(&mut self, crossed: usize, keep: usize, span: Span) -> Result<(), CompileError> {
+        if crossed == 0 && self.cur_ref().for_of_handles.len() <= keep {
+            return Ok(());
+        }
+        let mut exited = Vec::with_capacity(crossed);
+        let handles = self.cur_ref().for_of_handles.clone();
         let mut result = Ok(());
-        for &i in indices {
-            for _ in 0..saved[i].handler_count {
+        for _ in 0..crossed {
+            let ctx = self.cur().try_ctxs.pop().expect("crossed try context");
+            self.emit_for_of_closes(ctx.for_of_len, span);
+            for _ in 0..ctx.handler_count {
                 self.emit(Op::PopHandler, span);
             }
-            if let Some(finally) = saved[i].finally.clone() {
-                self.cur().try_ctxs.truncate(i);
-                if let Err(e) = self.compile_block_scoped(&finally) {
-                    result = Err(e);
-                    break;
+            if let Some(finally) = &ctx.finally {
+                let inner_loops = self.cur().loops.split_off(ctx.loops_len);
+                let hidden: Vec<_> = self.cur().locals[ctx.locals_len..]
+                    .iter_mut()
+                    .map(|local| std::mem::take(&mut local.name))
+                    .collect();
+                result = self.compile_block_scoped(finally);
+                for (local, name) in self.cur().locals[ctx.locals_len..].iter_mut().zip(hidden) {
+                    local.name = name;
                 }
+                self.cur().loops.extend(inner_loops);
+            }
+            exited.push(ctx);
+            if result.is_err() {
+                break;
             }
         }
-        self.cur().try_ctxs = saved;
+        self.emit_for_of_closes(keep, span);
+        self.cur().for_of_handles = handles;
+        self.cur().try_ctxs.extend(exited.into_iter().rev());
         result
     }
 
@@ -1474,7 +1496,7 @@ impl Compiler {
                 return Err(CompileError::new(msg, span));
             }
         };
-        self.emit_try_exits_crossing(idx, span)?;
+        self.emit_loop_exits(idx, span)?;
         let target_count = self.cur().loops[idx].locals_count;
         self.pop_locals_to(target_count, span);
         let jump = self.emit(Op::Jump(0), span);
@@ -2342,7 +2364,15 @@ impl Compiler {
 }
 
 fn is_loop_stmt(stmt: &Stmt) -> bool {
-    matches!(stmt, Stmt::While { .. } | Stmt::For { .. } | Stmt::DoWhile { .. })
+    matches!(
+        stmt,
+        Stmt::While { .. }
+            | Stmt::For { .. }
+            | Stmt::DoWhile { .. }
+            | Stmt::ForIn { .. }
+            | Stmt::ForOf { .. }
+            | Stmt::ForAwaitOf { .. }
+    )
 }
 
 fn decl_names(stmt: &Stmt) -> Vec<String> {
