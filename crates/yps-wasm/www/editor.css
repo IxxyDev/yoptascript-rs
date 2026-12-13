@@ -16,6 +16,14 @@
   background: var(--bg);
 }
 
+[data-theme="light"] .yps-editor {
+  --editor-keyword: #693bb1;
+  --editor-string: #126343;
+  --editor-literal: #8d4e08;
+  --editor-function: #075786;
+  --editor-comment: #56657a;
+}
+
 .yps-editor .yps-source,
 .yps-code,
 .yps-numbers {

@@ -3,7 +3,7 @@ import { EXAMPLES } from "./examples.js";
 
 const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
-  share: ["Поделиться", "Share"],
+  theme: ["Сменить тему", "Toggle theme"], share: ["Поделиться", "Share"],
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
   run: ["Запустить", "Run"], stop: ["Стоп", "Stop"], format: ["Форматировать", "Format"],
   copySource: ["Копировать код", "Copy code"], copyOutput: ["Копировать результат", "Copy result"],
@@ -251,6 +251,12 @@ for (const id of ["ru", "en"]) {
     save("lang", lang);
   };
 }
+const root = document.documentElement;
+if (read("theme") === "light") root.dataset.theme = "light";
+$("theme").onclick = () => {
+  root.dataset.theme = root.dataset.theme === "light" ? "dark" : "light";
+  save("theme", root.dataset.theme);
+};
 
 examples.add(new Option("", ""));
 examples.options[0].hidden = examples.options[0].disabled = true;

@@ -15,9 +15,22 @@
   color: var(--text);
 }
 
+[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #eff3f7;
+  --bg: #fff;
+  --panel: #f8fafc;
+  --line: #dae0e8;
+  --active: #e6edf6;
+  --text: #1d2735;
+  --muted: #586679;
+  --accent: #007957;
+  --red: #b31b37;
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; }
-[hidden],
+[hidden], [data-theme="light"] .sun, [data-theme="dark"] .moon,
 #run:not(.running) .stop, #run.running .play { display: none; }
 svg {
   flex: none;
