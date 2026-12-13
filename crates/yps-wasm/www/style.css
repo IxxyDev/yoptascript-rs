@@ -157,7 +157,7 @@ strong svg { color: var(--accent); }
 }
 #output.console { color: var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 #output.empty { color: var(--muted); }
-#output.error, #status.error, #diagnostic { color: var(--red); }
+#output.error, #status.error, #save.error, #diagnostic { color: var(--red); }
 #diagnostic {
   display: block;
   text-align: left;

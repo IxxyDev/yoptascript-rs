@@ -12,6 +12,7 @@ const labels = {
   error: ["Ошибка", "Error"], done: ["Выполнено", "Completed"], empty: ["Нет вывода", "No output"],
   loading: ["Загрузка…", "Loading…"], failed: ["Не удалось загрузить WASM", "Failed to load WASM"],
   draft: ["Черновик", "Draft"],
+  unsaved: ["Без автосохранения", "Autosave off"], saved: ["Черновик сохранён", "Draft saved"],
   replace: ["Заменить текущий код примером?", "Replace the current code with an example?"],
   local: ["Код выполняется в браузере без доступа к файлам и сети", "Code runs locally without file or network access"],
   line: ["Стр", "Ln"], column: ["Стлб", "Col"], ms: ["мс", "ms"],
@@ -36,9 +37,11 @@ function save(key, value) {
   } catch { return false; }
 }
 
+const draft = read("draft");
 let lang = read("lang") || (navigator.language.startsWith("ru") ? "ru" : "en");
 let engine = "interpreter";
 let view = "console";
+let saveState = draft !== null ? "saved" : "";
 let result = { status: "ready" };
 let inspection;
 let job;
@@ -69,6 +72,8 @@ function render() {
   $("status").className = status;
   $("status").textContent = t(status);
   $("elapsed").textContent = ms == null ? "" : ms.toFixed(1) + " " + t("ms");
+  $("save").textContent = saveState ? t(saveState) : "YoptaScript";
+  $("save").className = saveState === "unsaved" ? "error" : "";
 }
 
 function language(code) {
@@ -166,6 +171,7 @@ function execute() {
 
 function changed() {
   examples.selectedIndex = 0;
+  saveState = save("draft", source.value) ? "saved" : "unsaved";
   markError("");
   inspection = { status: "loading" };
   if (result.status !== "running") {
@@ -225,6 +231,7 @@ examples.onchange = () => {
   }
   cancel();
   editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
+  saveState = "";
   result = { status: "ready" };
   markError("");
   selectView("console");
@@ -241,7 +248,9 @@ document.addEventListener("keydown", event => {
   }
 });
 
-editor.setValue(EXAMPLES[0].source);
-examples.selectedIndex = 1;
+const fresh = draft === null;
+editor.setValue(draft ?? EXAMPLES[0].source);
+examples.selectedIndex = fresh ? 1 : 0;
 language(lang);
-execute();
+if (fresh) execute();
+else inspect();
