@@ -337,6 +337,12 @@ export function createEditor(root) {
       hideOptions();
       render();
     },
+    replaceValue(text) {
+      const cursor = Math.min(source.selectionStart, text.length);
+      source.focus();
+      insert(text, 0, source.value.length);
+      source.setSelectionRange(cursor, cursor);
+    },
     setError,
     clearError: () => setError(null),
     goTo,

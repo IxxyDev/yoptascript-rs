@@ -104,7 +104,7 @@ select {
   color: var(--text);
 }
 option { background: var(--bg); }
-#engine, #clear { margin-left: auto; }
+#engine, #format, #clear { margin-left: auto; }
 #run {
   background: #61e6b5;
   color: #0b2a23;

@@ -4,7 +4,7 @@ import { EXAMPLES } from "./examples.js";
 const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
-  run: ["Запустить", "Run"], stop: ["Стоп", "Stop"],
+  run: ["Запустить", "Run"], stop: ["Стоп", "Stop"], format: ["Форматировать", "Format"],
   clear: ["Очистить вывод", "Clear output"],
   views: ["Результаты", "Results"], output: ["Вывод", "Output"], bytecode: ["Байткод", "Bytecode"],
   ready: ["Готово к запуску", "Ready to run"], running: ["Выполнение…", "Running…"],
@@ -59,6 +59,7 @@ function render() {
   const running = result.status === "running";
   run.classList.toggle("running", running);
   run.querySelector("span").textContent = t(running ? "stop" : "run");
+  $("format").disabled = running;
   for (const button of document.querySelectorAll("#engine button, #views button")) button.disabled = running;
   $("clear").hidden = view !== "console";
   $("clear").disabled = running;
@@ -178,6 +179,20 @@ function changed() {
 $("clear").onclick = () => {
   result = { status: "ready" };
   render();
+};
+$("format").onclick = () => {
+  request("format", data => {
+    if (!data.ok) {
+      markError(data.text);
+      if (view !== "console" && inspection.status === "loading") {
+        inspection = { ...data, status: "error" };
+        render();
+      }
+      return;
+    }
+    if (data.text !== source.value) editor.replaceValue(data.text);
+    else inspect();
+  });
 };
 for (const tab of $("views").children) {
   tab.onclick = () => {
