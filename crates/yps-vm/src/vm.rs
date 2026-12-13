@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use std::rc::Rc;
 
 use yps_interpreter::error::{Frame, MAX_STACK_DEPTH};
+use yps_interpreter::{OutputSink, StdoutSink};
 use yps_lexer::Span;
 
 use crate::builtins;
@@ -145,8 +146,20 @@ pub struct Vm {
     gc: Rc<crate::gc::GcRegistry>,
     gc_counter: usize,
     gc_threshold: usize,
-    out: Box<dyn Write>,
+    out: Box<dyn OutputSink>,
     step_budget: Option<u64>,
+}
+
+struct WriteSink(Box<dyn Write>);
+
+impl OutputSink for WriteSink {
+    fn write_line(&mut self, line: &str) {
+        let _ = writeln!(self.0, "{line}");
+    }
+
+    fn write_error_line(&mut self, line: &str) {
+        StdoutSink.write_error_line(line);
+    }
 }
 
 impl Default for Vm {
@@ -161,6 +174,10 @@ impl Vm {
     }
 
     pub fn with_writer(out: Box<dyn Write>) -> Self {
+        Self::with_output_sink(Box::new(WriteSink(out)))
+    }
+
+    pub fn with_output_sink(out: Box<dyn OutputSink>) -> Self {
         Vm {
             stack: Vec::new(),
             frames: Vec::new(),

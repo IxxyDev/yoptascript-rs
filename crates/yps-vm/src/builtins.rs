@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use yps_interpreter::OutputSink;
 use yps_lexer::Span;
 
 use crate::bridge::{map_err, vm_to_interp};
@@ -81,7 +82,7 @@ fn construct_regexp(args: &[Value], span: Span) -> Result<Value, VmError> {
     Ok(Value::RegExp { pattern, flags: Rc::from(flags.as_str()), compiled, last_index: Rc::new(RefCell::new(0)) })
 }
 
-pub fn call_builtin(out: &mut dyn std::io::Write, name: &str, args: Vec<Value>, span: Span) -> Result<Value, VmError> {
+pub fn call_builtin(out: &mut dyn OutputSink, name: &str, args: Vec<Value>, span: Span) -> Result<Value, VmError> {
     if matches!(name, "сказать" | "строка") || name.starts_with("сказать.") {
         crate::bridge::refresh_display(&args, span)?;
     }
@@ -92,7 +93,7 @@ pub fn call_builtin(out: &mut dyn std::io::Write, name: &str, args: Vec<Value>, 
         "RegExp" => construct_regexp(&args, span),
         "сказать" => {
             let parts: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            let _ = writeln!(out, "{}", parts.join(" "));
+            out.write_line(&parts.join(" "));
             Ok(Value::Undefined)
         }
         "длина" => builtin_dlina(&args, span),
@@ -130,34 +131,21 @@ pub fn call_builtin(out: &mut dyn std::io::Write, name: &str, args: Vec<Value>, 
     }
 }
 
-fn console_method(out: &mut dyn std::io::Write, method: &str, args: &[Value], span: Span) -> Result<Value, VmError> {
-    let line: String = args.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(" ");
+fn console_method(out: &mut dyn OutputSink, method: &str, args: &[Value], span: Span) -> Result<Value, VmError> {
     match method {
         "инфо" | "отладка" => {
-            let _ = writeln!(out, "{line}");
+            out.write_line(&args.iter().map(Value::to_string).collect::<Vec<_>>().join(" "));
             Ok(Value::Undefined)
         }
         "ошибка" | "предупреждение" => {
-            eprintln!("{line}");
+            out.write_error_line(&args.iter().map(Value::to_string).collect::<Vec<_>>().join(" "));
             Ok(Value::Undefined)
         }
         other => {
             let args: Vec<_> = args.iter().map(|a| vm_to_interp(a, span)).collect::<Result<_, _>>()?;
-            yps_interpreter::stdlib::console::dispatch(&mut WriteSink(out), other, args, span).map_err(map_err)?;
+            yps_interpreter::stdlib::console::dispatch(out, other, args, span).map_err(map_err)?;
             Ok(Value::Undefined)
         }
-    }
-}
-
-struct WriteSink<'a>(&'a mut dyn std::io::Write);
-
-impl yps_interpreter::OutputSink for WriteSink<'_> {
-    fn write_line(&mut self, line: &str) {
-        let _ = writeln!(self.0, "{line}");
-    }
-
-    fn write_error_line(&mut self, line: &str) {
-        eprintln!("{line}");
     }
 }
 
