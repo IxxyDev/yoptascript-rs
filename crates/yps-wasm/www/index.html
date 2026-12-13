@@ -1,40 +1,63 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Песочница YoptaScript</title>
-<link rel="stylesheet" href="./style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YoptaScript Playground</title>
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<header>
-  <div class="header-bar">
-    <h1 id="title">Песочница YoptaScript</h1>
-    <div class="lang" role="group" aria-label="Language">
-      <button id="lang-ru" type="button">RU</button>
-      <button id="lang-en" type="button">EN</button>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></symbol>
+  </svg>
+  <header>
+    <h1><svg class="logo" aria-hidden="true"><use href="#terminal"/></svg>YoptaScript <span>Playground</span></h1>
+    <nav>
+      <a href="https://github.com/IxxyDev/yoptascript-rs/blob/master/DICTIONARY.md" target="_blank" rel="noopener" data-label="dictionary">
+        <svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+        <span data-text="dictionary"></span>
+      </a>
+      <div class="switch" aria-label="Language" role="group">
+        <button id="lang-ru" lang="ru">RU</button><button id="lang-en" lang="en">EN</button>
+      </div>
+    </nav>
+  </header>
+  <main>
+    <div class="toolbar">
+      <label class="picker">
+        <svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+        <select id="examples" data-label="examples"></select>
+        <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </label>
+      <div class="switch" id="engine" role="group" data-label="engine">
+        <button id="interpreter" aria-pressed="true" data-text="interpreter"></button>
+        <button id="vm" aria-pressed="false">VM</button>
+      </div>
+      <button id="run">
+        <svg viewBox="0 0 24 24" class="play"><path d="M6 4v16l14-8z"/></svg>
+        <svg viewBox="0 0 24 24" class="stop"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
+        <span></span><kbd></kbd>
+      </button>
     </div>
-  </div>
-  <p id="subtitle">Код выполняется в браузере через WebAssembly. Файловая система, сеть и процесс недоступны.</p>
-</header>
-
-<main>
-  <section class="panel">
-    <div class="bar">
-      <label id="examples-label" for="examples">Пример:</label>
-      <select id="examples"></select>
-      <button id="run" type="button" disabled>Запустить</button>
-      <span id="status">Загрузка модуля…</span>
+    <div class="workspace">
+      <section>
+        <div class="bar">
+          <strong><svg viewBox="0 0 24 24"><path d="m6 7-5 5 5 5M18 7l5 5-5 5M15 3l-6 18"/></svg>main.yopta</strong>
+        </div>
+        <textarea id="source" aria-label="main.yopta" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+        <footer><span>YoptaScript</span><span id="position"></span></footer>
+      </section>
+      <section>
+        <div class="bar">
+          <strong><svg><use href="#terminal"/></svg><span data-text="output"></span></strong>
+          <button id="clear" data-label="clear"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button>
+        </div>
+        <pre id="output" tabindex="0"></pre>
+        <footer><span id="status" role="status"></span><span id="elapsed"></span></footer>
+      </section>
     </div>
-    <textarea id="source" spellcheck="false" rows="18"></textarea>
-  </section>
-
-  <section class="panel">
-    <h2 id="output-title">Вывод</h2>
-    <pre id="output"></pre>
-  </section>
-</main>
-
-<script type="module" src="./playground.js"></script>
+    <div class="note"><span><i></i>WebAssembly</span><span data-text="local"></span></div>
+  </main>
+  <script type="module" src="./playground.js"></script>
 </body>
 </html>
