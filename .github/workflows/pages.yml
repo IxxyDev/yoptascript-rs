@@ -35,8 +35,14 @@ jobs:
         with:
           cache-on-failure: true
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
       - run: npx --yes wasm-pack build --target web --out-dir www/pkg
         working-directory: crates/yps-wasm
+
+      - run: node --test crates/yps-wasm/tests/worker.test.mjs
 
       - uses: actions/upload-pages-artifact@v4
         with:
