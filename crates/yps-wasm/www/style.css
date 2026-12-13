@@ -154,7 +154,18 @@ strong svg { color: var(--accent); }
 }
 #output.console { color: var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 #output.empty { color: var(--muted); }
-#output.error, #status.error { color: var(--red); }
+#output.error, #status.error, #diagnostic { color: var(--red); }
+#diagnostic {
+  display: block;
+  text-align: left;
+  font: 13px/1.5 var(--mono);
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+  padding: 7px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+}
+#diagnostic[hidden] { display: none; }
 footer, .note {
   color: var(--muted);
   font-size: 12px;

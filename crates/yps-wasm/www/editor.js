@@ -61,6 +61,7 @@ export function createEditor(root) {
   let locals = new Set();
   let nonCode = [];
   let activeLine = 0;
+  let errorLine = null;
   let suggestions = [];
   let selected = 0;
   let replacement;
@@ -122,6 +123,7 @@ export function createEditor(root) {
     numbers.replaceChildren(counts);
     activeLine = null;
     updateActiveLine();
+    setError(errorLine);
     syncScroll();
   }
 
@@ -150,6 +152,13 @@ export function createEditor(root) {
     }
   }
 
+  function setError(line) {
+    markLine(errorLine - 1, "yps-error-line", false);
+    errorLine = lines[line - 1] ? line : null;
+    markLine(errorLine - 1, "yps-error-line", true);
+    source.setAttribute("aria-invalid", String(errorLine !== null));
+  }
+
   function syncScroll() {
     mirror.style.width = `${source.clientWidth}px`;
     mirror.style.height = `${source.clientHeight}px`;
@@ -170,6 +179,25 @@ export function createEditor(root) {
       column -= node.length;
     }
     return lines[row].getBoundingClientRect();
+  }
+
+  function goTo(line, column) {
+    const row = Math.min(Math.max(0, line - 1), lines.length - 1);
+    const start = starts[row];
+    const end = starts[row + 1] === undefined ? source.value.length : starts[row + 1] - 1;
+    const offset = [...source.value.slice(start, end)].slice(0, Math.max(0, column - 1)).join("").length;
+    hideOptions();
+    source.focus();
+    source.setSelectionRange(start + offset, start + offset);
+    updateActiveLine();
+    syncScroll();
+    const rect = caretRect(row, offset);
+    const bounds = source.getBoundingClientRect();
+    source.scrollTop += rect.top - bounds.top - source.clientHeight / 2;
+    if (rect.left < bounds.left + 12 || rect.left > bounds.left + source.clientWidth - 12) {
+      source.scrollLeft += rect.left - bounds.left - source.clientWidth / 2;
+    }
+    syncScroll();
   }
 
   function hideOptions() {
@@ -250,6 +278,7 @@ export function createEditor(root) {
     if (item) insert(suggestions[Number(item.dataset.index)], ...replacement);
   });
   source.addEventListener("input", (event) => {
+    errorLine = null;
     tabExit = false;
     render();
     if (!event.isComposing && ["insertText", "deleteContentBackward"].includes(event.inputType)) suggest();
@@ -304,8 +333,12 @@ export function createEditor(root) {
       source.value = text;
       source.setSelectionRange(0, 0);
       source.scrollTop = source.scrollLeft = 0;
+      errorLine = null;
       hideOptions();
       render();
     },
+    setError,
+    clearError: () => setError(null),
+    goTo,
   };
 }

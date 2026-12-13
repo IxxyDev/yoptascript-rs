@@ -99,6 +99,13 @@
   color: var(--text);
 }
 
+.yps-line.yps-error-line {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  text-decoration: underline wavy var(--red);
+  text-underline-offset: 3px;
+}
+
+.yps-number.yps-error-line { color: var(--red); }
 .yps-token-keyword { color: var(--editor-keyword); }
 .yps-token-string { color: var(--editor-string); }
 .yps-token-literal { color: var(--editor-literal); }
@@ -148,4 +155,5 @@
   .yps-editor .yps-source { color: CanvasText; caret-color: CanvasText; }
   .yps-source::selection,
   .yps-option[aria-selected="true"] { color: HighlightText; background: Highlight; }
+  .yps-number.yps-error-line { outline: 1px solid CanvasText; }
 }

@@ -23,6 +23,7 @@ const editor = createEditor($("editor"));
 const examples = $("examples");
 const output = $("output");
 const run = $("run");
+const diagnostic = $("diagnostic");
 
 function read(key) {
   try { return localStorage.getItem("yps-" + key); } catch { return null; }
@@ -39,6 +40,7 @@ let lang = read("lang") || (navigator.language.startsWith("ru") ? "ru" : "en");
 let engine = "interpreter";
 let result = { status: "ready" };
 let job;
+let debounce;
 
 function t(key) {
   return labels[key][lang === "ru" ? 0 : 1];
@@ -79,8 +81,18 @@ function language(code) {
   render();
 }
 
+function markError(text) {
+  const match = text.match(/^песочница:(\d+):(\d+):.*/m);
+  diagnostic.hidden = !text;
+  diagnostic.textContent = diagnostic.title = (match?.[0] ?? text).slice(0, 512);
+  if (match) editor.setError(+match[1], +match[2]);
+  else editor.clearError();
+  diagnostic.onclick = match ? () => editor.goTo(+match[1], +match[2]) : null;
+}
+
 // A fresh worker isolates each run, including WASM traps. Only the current job can update the UI.
 function cancel() {
+  clearTimeout(debounce);
   if (!job) return;
   clearTimeout(job.timer);
   job.worker.terminate();
@@ -109,23 +121,39 @@ function request(action, complete) {
   worker.postMessage({ action, code });
 }
 
+function inspect() {
+  request("check", data => {
+    markError(data.ok ? "" : data.text);
+  });
+}
+
 function execute() {
   if (result.status === "running") {
     cancel();
     result = { status: "stopped" };
     render();
+    inspect();
     return;
   }
   result = { status: "running" };
   render();
-  request(engine, data => {
+  markError("");
+  request(engine, (data, code) => {
     result = { ...data, status: data.ok ? "done" : "error" };
     render();
+    if (source.value === code) markError(data.ok ? "" : (data.diagnostic ?? data.text));
+    else inspect();
   });
 }
 
 function changed() {
   examples.selectedIndex = 0;
+  markError("");
+  if (result.status !== "running") {
+    cancel();
+    debounce = setTimeout(inspect, 300);
+  }
+  render();
   position();
 }
 
@@ -158,6 +186,7 @@ examples.onchange = () => {
   cancel();
   editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
   result = { status: "ready" };
+  markError("");
   render();
   position();
 };
