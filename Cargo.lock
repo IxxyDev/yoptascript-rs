@@ -1577,6 +1577,7 @@ dependencies = [
  "yps-interpreter",
  "yps-lexer",
  "yps-parser",
+ "yps-vm",
 ]
 
 [[package]]

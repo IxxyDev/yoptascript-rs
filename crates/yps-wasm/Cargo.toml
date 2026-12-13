@@ -13,5 +13,6 @@ crate-type = ["cdylib", "rlib"]
 yps-lexer.workspace = true
 yps-parser.workspace = true
 yps-interpreter.workspace = true
+yps-vm.workspace = true
 wasm-bindgen.workspace = true
 console_error_panic_hook.workspace = true

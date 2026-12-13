@@ -1,63 +1,110 @@
-//! Обёртка YoptaScript для браузера: лексер → парсер → интерпретатор, вывод `сказать`
-//! собирается в буфер вместо stdout.
+//! Выполнение и инструменты YoptaScript в браузере.
 //!
-//! Границы (проверено на wasm32-unknown-unknown):
-//! - `ФС`/`Сеть` дают обычную ловимую ошибку времени выполнения
-//!   («operation not supported on this platform»), а не падение;
-//! - `Процесс.переменные` пуст, `Процесс.рабочаяПапка` — пустая строка;
-//! - `сказать.время`/`сказать.времяСтоп` дают ловимую ошибку времени выполнения
-//!   («недоступен в браузере»), а не падение;
-//! - системные часы иначе не поддерживаются: `Дата.сейчас()` и таймеры (`чутка`/`интервал`)
-//!   паникуют и прерывают вызов исключением на стороне JS
-//!   (модуль после этого остаётся работоспособным); `захуярить Дата(мс)` работает;
-//! - глубокая рекурсия упирается в стек JS раньше, чем в `MAX_CALL_DEPTH`, и тоже
-//!   приходит в JS исключением; бесконечный цикл вешает вкладку — выполнение синхронное.
-//!
-//! Развёртывание страницы (хостинг) — отдельное решение, в этот код не входит.
+//! Выполнение синхронное внутри WASM; страница запускает его в Web Worker.
+//! Файловая система, сеть и системные часы браузерной сборкой не поддерживаются.
+
+use std::cell::RefCell;
+use std::fmt::{Display, Write};
+use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 
-use yps_interpreter::{BufferSink, Interpreter};
+use yps_interpreter::error::Frame;
+use yps_interpreter::{Interpreter, OutputSink};
 use yps_lexer::{Diagnostic, Lexer, SourceFile};
-use yps_parser::Parser;
+use yps_parser::{Parser, Program};
 
 const SOURCE_NAME: &str = "песочница";
+const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+const TRUNCATED: &str = "\n[вывод усечён]\n";
 
-/// Ошибки возвращаются текстом в формате yps-cli: `имя:строка:колонка: сообщение`.
-pub fn run_source(code: &str) -> Result<String, String> {
-    let source = SourceFile::new(SOURCE_NAME.to_string(), code.to_string());
+#[derive(Clone, Default)]
+struct PlaygroundOutput(Rc<RefCell<String>>);
 
-    let (tokens, lex_diagnostics) = Lexer::new(&source).tokenize();
-    if !lex_diagnostics.is_empty() {
-        return Err(render_diagnostics(&source, &lex_diagnostics));
-    }
-
-    let (program, parse_diagnostics) = Parser::new(&tokens, &source).parse_program();
-    if !parse_diagnostics.is_empty() {
-        return Err(render_diagnostics(&source, &parse_diagnostics));
-    }
-
-    let buffer = BufferSink::new();
-    let mut interp = Interpreter::new();
-    interp.set_output_sink(Box::new(buffer.clone()));
-
-    match interp.run(&program) {
-        Ok(()) => Ok(buffer.take()),
-        Err(e) => {
-            let (line, col) = source.position(e.span.start);
-            let mut text = format!("{SOURCE_NAME}:{line}:{col}: {e}");
-            for frame in &e.stack {
-                let (fl, fc) = source.position(frame.span.start);
-                text.push_str(&format!("\n  в {}:{SOURCE_NAME}:{fl}:{fc}", frame.name));
-            }
-            let printed = buffer.take();
-            if printed.is_empty() { Err(text) } else { Err(format!("{printed}{text}")) }
+impl OutputSink for PlaygroundOutput {
+    fn write_line(&mut self, line: &str) {
+        let mut output = self.0.borrow_mut();
+        let limit = MAX_OUTPUT_BYTES - TRUNCATED.len();
+        if output.len() > limit {
+            return;
+        }
+        let remaining = limit - output.len();
+        if line.len() < remaining {
+            output.push_str(line);
+            output.push('\n');
+        } else {
+            output.push_str(&line[..line.floor_char_boundary(remaining)]);
+            output.push_str(TRUNCATED);
         }
     }
 }
 
+fn source_file(code: &str) -> SourceFile {
+    SourceFile::new(SOURCE_NAME.to_string(), code.to_string())
+}
+
+fn parse(source: &SourceFile) -> Result<Program, String> {
+    let (tokens, diagnostics) = Lexer::new(source).tokenize();
+    if !diagnostics.is_empty() {
+        return Err(render_diagnostics(source, &diagnostics));
+    }
+
+    let (program, diagnostics) = Parser::new(&tokens, source).parse_program();
+    if diagnostics.is_empty() { Ok(program) } else { Err(render_diagnostics(source, &diagnostics)) }
+}
+
 fn render_diagnostics(source: &SourceFile, diagnostics: &[Diagnostic]) -> String {
     diagnostics.iter().map(|diagnostic| source.describe(diagnostic)).collect::<Vec<_>>().join("\n")
+}
+
+fn render_error(source: &SourceFile, start: usize, message: impl Display, stack: &[Frame]) -> String {
+    let (line, col) = source.position(start);
+    let mut text = format!("{SOURCE_NAME}:{line}:{col}: {message}");
+    for frame in stack {
+        let (line, col) = source.position(frame.span.start);
+        let _ = write!(text, "\n  в {}:{SOURCE_NAME}:{line}:{col}", frame.name);
+    }
+    text
+}
+
+fn execute(code: &str, use_vm: bool, output: PlaygroundOutput) -> Result<(), String> {
+    let source = source_file(code);
+    let program = parse(&source)?;
+    if use_vm {
+        let proto = compile(&source, &program)?;
+        let mut vm = yps_vm::Vm::with_output_sink(Box::new(output));
+        vm.run(proto).map_err(|e| render_error(&source, e.span.start, format_args!("Ошибка: {e}"), &e.stack))
+    } else {
+        let mut interp = Interpreter::new();
+        interp.set_output_sink(Box::new(output));
+        interp.run(&program).map_err(|e| render_error(&source, e.span.start, &e, &e.stack))
+    }
+}
+
+/// Отделяем вывод программы от диагностики: напечатанная строка может выглядеть как ошибка.
+#[wasm_bindgen]
+pub fn run_playground(code: &str, use_vm: bool) -> Vec<String> {
+    let output = PlaygroundOutput::default();
+    let result = execute(code, use_vm, output.clone());
+    let mut parts = vec![std::mem::take(&mut *output.0.borrow_mut())];
+    if let Err(error) = result {
+        parts.push(error);
+    }
+    parts
+}
+
+/// Ошибки возвращаются текстом в формате yps-cli: `имя:строка:колонка: сообщение`.
+pub fn run_source(code: &str) -> Result<String, String> {
+    let mut parts = run_playground(code, false);
+    if parts.len() == 1 { Ok(parts.remove(0)) } else { Err(parts.concat()) }
+}
+
+fn compile(source: &SourceFile, program: &Program) -> Result<Rc<yps_vm::FnProto>, String> {
+    yps_vm::compile_program(program).map_err(|e| render_error(source, e.span.start, format_args!("Ошибка: {e}"), &[]))
+}
+
+fn js_error(error: String) -> JsValue {
+    JsValue::from_str(&error)
 }
 
 #[wasm_bindgen(start)]
@@ -67,7 +114,7 @@ pub fn start() {
 
 #[wasm_bindgen]
 pub fn run_yopta(code: &str) -> Result<String, JsValue> {
-    run_source(code).map_err(|e| JsValue::from_str(&e))
+    run_source(code).map_err(js_error)
 }
 
 #[cfg(test)]
@@ -108,6 +155,26 @@ mod tests {
         let err = run_source("сказать(\"до\"); неизвестнаяФункция();").unwrap_err();
         assert!(err.starts_with("до\n"), "получено {err:?}");
         assert!(err.contains("песочница:1:"), "получено {err:?}");
+    }
+
+    #[test]
+    fn vm_captures_console_errors_and_keeps_partial_output_on_failure() {
+        assert_eq!(run_playground("сказать.инфо(1); сказать.ошибка(2);", true), ["1\n2\n"]);
+        let parts = run_playground("йопта сбой() { кидай 1; }\nсказать(\"до\"); сбой();", true);
+        assert_eq!(parts[0], "до\n");
+        assert!(parts[1].starts_with("песочница:1:16: Ошибка: "), "{parts:?}");
+        assert!(parts[1].contains("\n  в сбой:песочница:2:"), "{parts:?}");
+    }
+
+    #[test]
+    fn both_engines_cap_console_output_at_a_character_boundary() {
+        for use_vm in [false, true] {
+            let output = run_playground("сказать(\"界\".repeat(90000)); сказать(\"не попадёт\");", use_vm).remove(0);
+            let prefix = output.strip_suffix(TRUNCATED).unwrap();
+            assert!(output.len() <= MAX_OUTPUT_BYTES);
+            assert!(MAX_OUTPUT_BYTES - output.len() < '界'.len_utf8());
+            assert!(prefix.chars().all(|ch| ch == '界'));
+        }
     }
 
     #[test]
