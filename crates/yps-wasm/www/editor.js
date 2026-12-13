@@ -18,7 +18,10 @@ const BUILTINS = new Set(`
   интервал отменаИнтервала сразу наСледующемТике подождать сОчередить прочестьСтроку прочестьВсё
 `.trim().split(/\s+/));
 const WORD_START = /^[#_\p{L}]/u;
+const WORD_PREFIX = /(?<![\p{L}\p{N}_])[#_\p{L}][\p{L}\p{N}_]*$/u;
+const WORD_SUFFIX = /^[\p{L}\p{N}_]*/u;
 const FOLLOWED_BY_PAREN = /[ \t]*\(/y;
+const STATIC_WORDS = [...KEYWORDS, ...VALUES, ...BUILTINS].sort((a, b) => a.localeCompare(b, "ru"));
 // shortcut: lexical colors only, including whole template strings; use lexer spans for embedded expressions or regex literals.
 const TOKENS = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?|`(?:\\[\s\S]|[^`\\])*`?|(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?[\d_]+)?)n?|[#_\p{L}][\p{L}\p{N}_]*/gu;
 
@@ -35,21 +38,34 @@ export function createEditor(root) {
   const viewport = element("div", "yps-viewport");
   const mirror = element("div", "yps-mirror");
   const content = element("div", "yps-code");
+  const list = element("ul", "yps-options");
 
   root.classList.add("yps-editor");
   source.classList.add("yps-source");
   source.setAttribute("wrap", "off");
   source.setAttribute("dir", "ltr");
+  source.setAttribute("aria-autocomplete", "list");
+  source.setAttribute("aria-controls", "yps-options");
   gutter.setAttribute("aria-hidden", "true");
   mirror.setAttribute("aria-hidden", "true");
+  list.id = "yps-options";
+  list.setAttribute("role", "listbox");
+  list.hidden = true;
   gutter.append(numbers);
   mirror.append(content);
-  viewport.append(mirror, source);
+  viewport.append(mirror, source, list);
   root.append(gutter, viewport);
 
   let lines = [];
   let starts = [];
+  let locals = new Set();
+  let nonCode = [];
   let activeLine = 0;
+  let suggestions = [];
+  let selected = 0;
+  let replacement;
+  let suggestionCaret;
+  let tabExit = false;
 
   function render() {
     const code = source.value;
@@ -66,6 +82,8 @@ export function createEditor(root) {
       counts.append(number);
       fragment.append(element("div", "yps-line"));
     }
+    locals = new Set();
+    nonCode = [];
     lines = [...fragment.children];
     let row = 0;
     function append(text, kind) {
@@ -94,6 +112,8 @@ export function createEditor(root) {
         : !word || VALUES.has(token) ? "literal"
         : KEYWORDS.has(token) ? "keyword"
         : BUILTINS.has(token) || FOLLOWED_BY_PAREN.test(code) ? "function" : "";
+      if (kind === "string" || kind === "comment") nonCode.push([index, end]);
+      if (word && !KEYWORDS.has(token) && !VALUES.has(token) && !BUILTINS.has(token)) locals.add(token);
       append(token, kind);
     }
     append(code.slice(end));
@@ -135,24 +155,156 @@ export function createEditor(root) {
     mirror.style.height = `${source.clientHeight}px`;
     numbers.style.transform = `translateY(${-source.scrollTop}px)`;
     content.style.transform = `translate(${-source.scrollLeft}px, ${-source.scrollTop}px)`;
+    positionOptions();
   }
 
-  source.addEventListener("input", render);
+  function caretRect(row, column) {
+    const walker = document.createTreeWalker(lines[row], NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (column <= node.length) {
+        const range = document.createRange();
+        range.setStart(node, column);
+        return range.getBoundingClientRect();
+      }
+      column -= node.length;
+    }
+    return lines[row].getBoundingClientRect();
+  }
+
+  function hideOptions() {
+    list.hidden = true;
+    source.removeAttribute("aria-activedescendant");
+  }
+
+  function positionOptions() {
+    if (list.hidden) return;
+    const cursor = source.selectionStart;
+    const row = lineAt(cursor);
+    const rect = caretRect(row, cursor - starts[row]);
+    const bounds = viewport.getBoundingClientRect();
+    if (rect.bottom < bounds.top || rect.top > bounds.top + source.clientHeight) {
+      hideOptions();
+      return;
+    }
+    const below = rect.bottom - bounds.top;
+    list.style.top = `${below + list.offsetHeight <= bounds.height
+      ? below : Math.max(0, rect.top - bounds.top - list.offsetHeight)}px`;
+    list.style.left = `${Math.max(0, Math.min(rect.left - bounds.left, bounds.width - list.offsetWidth))}px`;
+  }
+
+  function select(index) {
+    selected = (index + suggestions.length) % suggestions.length;
+    for (const [i, item] of [...list.children].entries()) item.setAttribute("aria-selected", String(i === selected));
+    source.setAttribute("aria-activedescendant", list.children[selected].id);
+    const { offsetTop, offsetHeight } = list.children[selected];
+    if (offsetTop < list.scrollTop) list.scrollTop = offsetTop;
+    else if (offsetTop + offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = offsetTop + offsetHeight - list.clientHeight;
+    }
+  }
+
+  function suggest(force = false) {
+    const cursor = source.selectionStart;
+    if (cursor !== source.selectionEnd) return hideOptions();
+    const prefix = source.value.slice(starts[lineAt(cursor)], cursor).match(WORD_PREFIX)?.[0] ?? "";
+    const suffix = source.value.slice(cursor).match(WORD_SUFFIX)[0];
+    if (!force && (!prefix || suffix || nonCode.some(([start, end]) => start < cursor && cursor <= end))) {
+      return hideOptions();
+    }
+    replacement = [cursor - prefix.length, cursor + suffix.length];
+    suggestionCaret = cursor;
+    const word = prefix + suffix;
+    suggestions = [...locals, ...STATIC_WORDS]
+      .filter((name) => name !== word && name.startsWith(prefix))
+      .slice(0, 7);
+    if (!suggestions.length) return hideOptions();
+    list.replaceChildren(...suggestions.map((name, i) => {
+      const item = element("li", "yps-option");
+      item.id = `yps-option-${i}`;
+      item.dataset.index = i;
+      item.textContent = name;
+      item.setAttribute("role", "option");
+      return item;
+    }));
+    list.setAttribute("aria-label", document.documentElement.lang === "en" ? "Suggestions" : "Подсказки");
+    list.hidden = false;
+    select(0);
+    positionOptions();
+  }
+
+  function insert(text, start = source.selectionStart, end = source.selectionEnd) {
+    hideOptions();
+    source.setSelectionRange(start, end);
+    // Keep edits in the browser's undo history; setRangeText is the fallback.
+    if (!document.execCommand("insertText", false, text)) {
+      source.setRangeText(text, start, end, "end");
+      source.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    hideOptions();
+  }
+
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-index]");
+    if (item) insert(suggestions[Number(item.dataset.index)], ...replacement);
+  });
+  source.addEventListener("input", (event) => {
+    tabExit = false;
+    render();
+    if (!event.isComposing && ["insertText", "deleteContentBackward"].includes(event.inputType)) suggest();
+    else hideOptions();
+  });
+  source.addEventListener("compositionstart", hideOptions);
+  source.addEventListener("compositionend", () => suggest());
   source.addEventListener("scroll", syncScroll);
   source.addEventListener("click", () => {
     updateActiveLine();
+    hideOptions();
   });
+  source.addEventListener("blur", hideOptions);
   document.addEventListener("selectionchange", () => {
     if (document.activeElement !== source) return;
     updateActiveLine();
+    if (source.selectionStart !== suggestionCaret || source.selectionEnd !== suggestionCaret) hideOptions();
   });
   new ResizeObserver(syncScroll).observe(viewport);
+  source.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      hideOptions();
+      tabExit = true;
+      return;
+    }
+    if (event.code === "Space" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      suggest(true);
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (!list.hidden && ["ArrowUp", "ArrowDown", "Enter", "Tab"].includes(event.key) && !event.shiftKey) {
+        event.preventDefault();
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          select(selected + (event.key === "ArrowUp" ? -1 : 1));
+        } else insert(suggestions[selected], ...replacement);
+        return;
+      }
+      if (event.key === "Tab" && !event.shiftKey && !tabExit) {
+        event.preventDefault();
+        insert("    ");
+        return;
+      }
+    }
+    if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Tab"].includes(event.key)) hideOptions();
+    tabExit = false;
+  });
   render();
   return {
     setValue(text) {
       source.value = text;
       source.setSelectionRange(0, 0);
       source.scrollTop = source.scrollLeft = 0;
+      hideOptions();
       render();
     },
   };

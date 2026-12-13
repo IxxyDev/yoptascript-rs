@@ -105,6 +105,37 @@
 .yps-token-function { color: var(--editor-function); }
 .yps-token-comment { color: var(--editor-comment); }
 
+.yps-options {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  max-height: min(12rem, 80%);
+  overflow: auto;
+  list-style: none;
+  padding: 3px;
+  margin: 0;
+  font: var(--editor-font);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px #0005;
+}
+
+.yps-option {
+  padding: 0 8px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.yps-option[aria-selected="true"],
+.yps-option:hover {
+  background: var(--active);
+  color: var(--accent);
+}
+
 @media (max-width: 600px) {
   .yps-editor {
     --editor-font: 16px / var(--editor-height) var(--mono, ui-monospace, monospace);
@@ -115,5 +146,6 @@
 @media (forced-colors: active) {
   .yps-mirror { visibility: hidden; }
   .yps-editor .yps-source { color: CanvasText; caret-color: CanvasText; }
-  .yps-source::selection { color: HighlightText; background: Highlight; }
+  .yps-source::selection,
+  .yps-option[aria-selected="true"] { color: HighlightText; background: Highlight; }
 }
