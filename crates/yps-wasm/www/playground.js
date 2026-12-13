@@ -3,15 +3,19 @@ import { EXAMPLES } from "./examples.js";
 
 const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
+  share: ["Поделиться", "Share"],
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
   run: ["Запустить", "Run"], stop: ["Стоп", "Stop"], format: ["Форматировать", "Format"],
-  clear: ["Очистить вывод", "Clear output"],
+  copySource: ["Копировать код", "Copy code"], copyOutput: ["Копировать результат", "Copy result"],
+  clear: ["Очистить вывод", "Clear output"], copied: ["Скопировано", "Copied"],
+  link: ["Ссылка скопирована", "Link copied"], manual: ["Скопируйте текст", "Copy this text"],
+  long: ["Код слишком длинный для ссылки", "Code too long to share via URL"],
   views: ["Результаты", "Results"], output: ["Вывод", "Output"], bytecode: ["Байткод", "Bytecode"],
   ready: ["Готово к запуску", "Ready to run"], running: ["Выполнение…", "Running…"],
   stopped: ["Остановлено", "Stopped"], timeout: ["Превышено время (10 с)", "Timed out (10 s)"],
   error: ["Ошибка", "Error"], done: ["Выполнено", "Completed"], empty: ["Нет вывода", "No output"],
   loading: ["Загрузка…", "Loading…"], failed: ["Не удалось загрузить WASM", "Failed to load WASM"],
-  draft: ["Черновик", "Draft"],
+  draft: ["Черновик", "Draft"], shared: ["Код по ссылке", "Shared code"],
   unsaved: ["Без автосохранения", "Autosave off"], saved: ["Черновик сохранён", "Draft saved"],
   replace: ["Заменить текущий код примером?", "Replace the current code with an example?"],
   local: ["Код выполняется в браузере без доступа к файлам и сети", "Code runs locally without file or network access"],
@@ -37,18 +41,28 @@ function save(key, value) {
   } catch { return false; }
 }
 
+const maxLinkLength = 16384;
+const oversized = location.hash.length > maxLinkLength;
+const shared = oversized ? "" : new URLSearchParams(location.hash.slice(1)).get("code");
 const draft = read("draft");
 let lang = read("lang") || (navigator.language.startsWith("ru") ? "ru" : "en");
 let engine = "interpreter";
 let view = "console";
-let saveState = draft !== null ? "saved" : "";
+let saveState = shared !== null ? "unsaved" : draft !== null ? "saved" : "";
 let result = { status: "ready" };
 let inspection;
 let job;
 let debounce;
+let noticeTimer;
 
 function t(key) {
   return labels[key][lang === "ru" ? 0 : 1];
+}
+
+function notice(key) {
+  $("notice").textContent = t(key);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => $("notice").textContent = "", 2200);
 }
 
 function position() {
@@ -66,6 +80,7 @@ function render() {
   for (const button of document.querySelectorAll("#engine button, #views button")) button.disabled = running;
   $("clear").hidden = view !== "console";
   $("clear").disabled = running;
+  $("copy-output").disabled = !text;
   const display = text || (status === "done" ? t("empty") : t(status));
   if (output.textContent !== display) output.textContent = display;
   output.className = text ? (status === "error" ? "error" : view) : "empty";
@@ -85,7 +100,7 @@ function language(code) {
     el.setAttribute("aria-label", el.title);
   }
   for (const id of ["ru", "en"]) $("lang-" + id).setAttribute("aria-pressed", id === lang);
-  examples.options[0].textContent = t("draft");
+  examples.options[0].textContent = t(shared === null ? "draft" : "shared");
   EXAMPLES.forEach((item, i) => { examples.options[i + 1].textContent = item.title[lang]; });
   position();
   render();
@@ -171,7 +186,7 @@ function execute() {
 
 function changed() {
   examples.selectedIndex = 0;
-  saveState = save("draft", source.value) ? "saved" : "unsaved";
+  saveState = shared === null && save("draft", source.value) ? "saved" : "unsaved";
   markError("");
   inspection = { status: "loading" };
   if (result.status !== "running") {
@@ -182,6 +197,23 @@ function changed() {
   position();
 }
 
+async function copy(text, message = "copied") {
+  try {
+    await navigator.clipboard.writeText(text);
+    notice(message);
+  } catch {
+    window.prompt(t("manual"), text);
+  }
+}
+
+$("share").onclick = () => {
+  const url = new URL(location.pathname, location.origin);
+  url.hash = new URLSearchParams({ code: source.value });
+  if (url.href.length > maxLinkLength) return notice("long");
+  copy(url.href, "link");
+};
+$("copy-source").onclick = () => copy(source.value);
+$("copy-output").onclick = () => copy(output.textContent);
 $("clear").onclick = () => {
   result = { status: "ready" };
   render();
@@ -231,7 +263,7 @@ examples.onchange = () => {
   }
   cancel();
   editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
-  saveState = "";
+  saveState = shared === null ? "" : "unsaved";
   result = { status: "ready" };
   markError("");
   selectView("console");
@@ -248,9 +280,13 @@ document.addEventListener("keydown", event => {
   }
 });
 
-const fresh = draft === null;
-editor.setValue(draft ?? EXAMPLES[0].source);
+const fresh = shared === null && draft === null;
+editor.setValue(shared ?? draft ?? EXAMPLES[0].source);
 examples.selectedIndex = fresh ? 1 : 0;
 language(lang);
-if (fresh) execute();
+if (oversized) markError(t("long"));
+else if (fresh) execute();
 else inspect();
+
+// A fragment-only navigation does not normally reload the playground.
+window.addEventListener("hashchange", () => location.reload());

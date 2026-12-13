@@ -104,7 +104,7 @@ select {
   color: var(--text);
 }
 option { background: var(--bg); }
-#engine, #format, #clear { margin-left: auto; }
+#engine, #format, #copy-output { margin-left: auto; }
 #run {
   background: #61e6b5;
   color: #0b2a23;
@@ -181,12 +181,23 @@ footer, .note {
 #status.done { color: var(--accent); }
 .note { border: none; padding: 0 2px; min-height: 46px; }
 i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#notice:not(:empty) {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--text);
+  background: var(--active);
+  border-radius: 9px;
+  padding: 10px 16px;
+  box-shadow: 0 4px 20px #0003;
+}
 
 @media (max-width: 1000px) {
   .bar, #views { gap: 2px; }
   .bar { padding: 0 6px; }
   #views button { padding-inline: 5px; }
-  kbd { display: none; }
+  kbd, #share span { display: none; }
 }
 @media (max-width: 820px) {
   header { height: 56px; }
@@ -199,8 +210,8 @@ i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .note { justify-content: center; padding: 10px 0; text-align: center; }
 }
 @media (max-width: 650px) {
-  .picker { grid-column: 1 / -1; }
   select { width: 100%; }
+  #share { width: 42px; justify-self: end; }
   #engine { margin: 0; }
   #interpreter { flex: 1; }
   #engine button, #run { padding: 0 10px; }

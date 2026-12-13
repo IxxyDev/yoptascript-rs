@@ -9,6 +9,7 @@
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></symbol>
   </svg>
   <header>
@@ -30,6 +31,10 @@
         <select id="examples" data-label="examples"></select>
         <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </label>
+      <button id="share" data-label="share">
+        <svg viewBox="0 0 24 24"><path d="m10 14 4-4M7 10l-3 3a5 5 0 0 0 7 7l3-3m3-3 3-3a5 5 0 0 0-7-7l-3 3"/></svg>
+        <span data-text="share"></span>
+      </button>
       <div class="switch" id="engine" role="group" data-label="engine">
         <button id="interpreter" aria-pressed="true" data-text="interpreter"></button>
         <button id="vm" aria-pressed="false">VM</button>
@@ -48,6 +53,7 @@
             <svg viewBox="0 0 24 24"><path d="M3 5h18M10 10h11m-11 5h8M3 20h18M3 10l3 2.5L3 15"/></svg>
             <span data-text="format"></span>
           </button>
+          <button id="copy-source" data-label="copySource"><svg><use href="#copy-icon"/></svg></button>
         </div>
         <div id="editor"><textarea id="source" aria-label="main.yopta" aria-describedby="diagnostic" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>
         <button id="diagnostic" hidden></button>
@@ -61,6 +67,7 @@
             <button id="ast" aria-pressed="false">AST</button>
             <button id="bytecode" aria-pressed="false" data-text="bytecode"></button>
           </div>
+          <button id="copy-output" data-label="copyOutput"><svg><use href="#copy-icon"/></svg></button>
           <button id="clear" data-label="clear"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button>
         </div>
         <pre id="output" tabindex="0"></pre>
@@ -69,6 +76,7 @@
     </div>
     <div class="note"><span><i></i>WebAssembly</span><span data-text="local"></span></div>
   </main>
+  <div id="notice" role="status"></div>
   <script type="module" src="./playground.js"></script>
 </body>
 </html>
