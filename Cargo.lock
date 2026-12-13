@@ -1574,7 +1574,9 @@ version = "1.19.0"
 dependencies = [
  "console_error_panic_hook",
  "wasm-bindgen",
+ "yps-fmt",
  "yps-interpreter",
+ "yps-jsgen",
  "yps-lexer",
  "yps-parser",
  "yps-vm",

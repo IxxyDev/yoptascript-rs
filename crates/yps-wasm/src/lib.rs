@@ -103,6 +103,30 @@ fn compile(source: &SourceFile, program: &Program) -> Result<Rc<yps_vm::FnProto>
     yps_vm::compile_program(program).map_err(|e| render_error(source, e.span.start, format_args!("Ошибка: {e}"), &[]))
 }
 
+fn format_source(code: &str) -> Result<String, String> {
+    yps_fmt::format_source(code).map(|result| result.text).map_err(|e| match e {
+        yps_fmt::FormatError::ParseError(diagnostics) => render_diagnostics(&source_file(code), &diagnostics),
+        _ => format!("{SOURCE_NAME}:1:1: Ошибка: {e}"),
+    })
+}
+
+fn transpile_source(code: &str) -> Result<String, String> {
+    let source = source_file(code);
+    yps_jsgen::transpile(&parse(&source)?)
+        .map_err(|e| render_error(&source, e.span.start, format_args!("Ошибка: {e}"), &[]))
+}
+
+fn ast_source(code: &str) -> Result<String, String> {
+    let program = parse(&source_file(code))?;
+    Ok(format!("{program:#?}\n"))
+}
+
+fn bytecode_source(code: &str) -> Result<String, String> {
+    let source = source_file(code);
+    let proto = compile(&source, &parse(&source)?)?;
+    Ok(yps_vm::disassemble(&proto))
+}
+
 fn js_error(error: String) -> JsValue {
     JsValue::from_str(&error)
 }
@@ -115,6 +139,31 @@ pub fn start() {
 #[wasm_bindgen]
 pub fn run_yopta(code: &str) -> Result<String, JsValue> {
     run_source(code).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn check_yopta(code: &str) -> Result<String, JsValue> {
+    parse(&source_file(code)).map(|_| String::new()).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn format_yopta(code: &str) -> Result<String, JsValue> {
+    format_source(code).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn transpile_yopta(code: &str) -> Result<String, JsValue> {
+    transpile_source(code).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn ast_yopta(code: &str) -> Result<String, JsValue> {
+    ast_source(code).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn bytecode_yopta(code: &str) -> Result<String, JsValue> {
+    bytecode_source(code).map_err(js_error)
 }
 
 #[cfg(test)]
@@ -164,6 +213,25 @@ mod tests {
         assert_eq!(parts[0], "до\n");
         assert!(parts[1].starts_with("песочница:1:16: Ошибка: "), "{parts:?}");
         assert!(parts[1].contains("\n  в сбой:песочница:2:"), "{parts:?}");
+    }
+
+    #[test]
+    fn language_tools_reuse_the_cli_engines_without_running_code() {
+        let code = "гыы число=1; гыы ответ=число+2; сказать(ответ);";
+        assert_eq!(format_source("// пример\nгыы ответ=1+2;").unwrap(), "// пример\nгыы ответ = 1 + 2;\n");
+        assert!(transpile_source(code).unwrap().contains("console.log(ответ);"));
+        assert!(ast_source(code).unwrap().starts_with("Program {"));
+        assert!(bytecode_source(code).unwrap().contains("Add"));
+        assert!(check_yopta("кидай 42;").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tools_report_source_positions() {
+        for operation in [format_source, transpile_source, ast_source, bytecode_source] {
+            assert!(operation("// начало\nгыы = ;").unwrap_err().starts_with("песочница:2:5: Ошибка: "));
+        }
+        assert!(transpile_source("сказать(Карта);").unwrap_err().starts_with("песочница:1:9: Ошибка: "));
+        assert!(bytecode_source("харэ;").unwrap_err().starts_with("песочница:1:1: Ошибка: "));
     }
 
     #[test]
