@@ -6,7 +6,7 @@ const labels = {
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
   run: ["Запустить", "Run"], stop: ["Стоп", "Stop"],
   clear: ["Очистить вывод", "Clear output"],
-  output: ["Вывод", "Output"],
+  views: ["Результаты", "Results"], output: ["Вывод", "Output"], bytecode: ["Байткод", "Bytecode"],
   ready: ["Готово к запуску", "Ready to run"], running: ["Выполнение…", "Running…"],
   stopped: ["Остановлено", "Stopped"], timeout: ["Превышено время (10 с)", "Timed out (10 s)"],
   error: ["Ошибка", "Error"], done: ["Выполнено", "Completed"], empty: ["Нет вывода", "No output"],
@@ -38,7 +38,9 @@ function save(key, value) {
 
 let lang = read("lang") || (navigator.language.startsWith("ru") ? "ru" : "en");
 let engine = "interpreter";
+let view = "console";
 let result = { status: "ready" };
+let inspection;
 let job;
 let debounce;
 
@@ -52,15 +54,17 @@ function position() {
 }
 
 function render() {
-  const { status, text, ms } = result;
+  const current = view === "console" ? result : inspection;
+  const { status, text, ms } = current;
   const running = result.status === "running";
   run.classList.toggle("running", running);
   run.querySelector("span").textContent = t(running ? "stop" : "run");
-  for (const button of document.querySelectorAll("#engine button")) button.disabled = running;
+  for (const button of document.querySelectorAll("#engine button, #views button")) button.disabled = running;
+  $("clear").hidden = view !== "console";
   $("clear").disabled = running;
   const display = text || (status === "done" ? t("empty") : t(status));
   if (output.textContent !== display) output.textContent = display;
-  output.className = text ? (status === "error" ? "error" : "console") : "empty";
+  output.className = text ? (status === "error" ? "error" : view) : "empty";
   $("status").className = status;
   $("status").textContent = t(status);
   $("elapsed").textContent = ms == null ? "" : ms.toFixed(1) + " " + t("ms");
@@ -122,9 +126,22 @@ function request(action, complete) {
 }
 
 function inspect() {
-  request("check", data => {
+  const checking = view === "console";
+  request(checking ? "check" : view, data => {
     markError(data.ok ? "" : data.text);
+    if (!checking) {
+      inspection = { ...data, status: data.ok ? "done" : "error" };
+      render();
+    }
   });
+}
+
+function selectView(next) {
+  view = next;
+  for (const tab of $("views").children) tab.setAttribute("aria-pressed", tab.id === view);
+  inspection = { status: "loading" };
+  output.scrollTop = output.scrollLeft = 0;
+  render();
 }
 
 function execute() {
@@ -136,7 +153,7 @@ function execute() {
     return;
   }
   result = { status: "running" };
-  render();
+  selectView("console");
   markError("");
   request(engine, (data, code) => {
     result = { ...data, status: data.ok ? "done" : "error" };
@@ -149,6 +166,7 @@ function execute() {
 function changed() {
   examples.selectedIndex = 0;
   markError("");
+  inspection = { status: "loading" };
   if (result.status !== "running") {
     cancel();
     debounce = setTimeout(inspect, 300);
@@ -161,6 +179,13 @@ $("clear").onclick = () => {
   result = { status: "ready" };
   render();
 };
+for (const tab of $("views").children) {
+  tab.onclick = () => {
+    if (view === tab.id) return;
+    selectView(tab.id);
+    inspect();
+  };
+}
 for (const button of $("engine").children) {
   button.onclick = () => {
     engine = button.id;
@@ -187,7 +212,7 @@ examples.onchange = () => {
   editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
   result = { status: "ready" };
   markError("");
-  render();
+  selectView("console");
   position();
 };
 source.oninput = changed;

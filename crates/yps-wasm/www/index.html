@@ -51,7 +51,12 @@
       </section>
       <section>
         <div class="bar">
-          <strong><svg><use href="#terminal"/></svg><span data-text="output"></span></strong>
+          <div id="views" role="group" data-label="views">
+            <button id="console" aria-pressed="true"><svg><use href="#terminal"/></svg><span data-text="output"></span></button>
+            <button id="js" aria-pressed="false">JavaScript</button>
+            <button id="ast" aria-pressed="false">AST</button>
+            <button id="bytecode" aria-pressed="false" data-text="bytecode"></button>
+          </div>
           <button id="clear" data-label="clear"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/></svg></button>
         </div>
         <pre id="output" tabindex="0"></pre>

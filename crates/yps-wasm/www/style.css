@@ -30,7 +30,7 @@ svg {
   stroke-linejoin: round;
 }
 header, h1, nav, button, a, .switch, .toolbar, .bar, .picker,
-strong, footer, .note, .note span {
+strong, #views, footer, .note, .note span {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -144,6 +144,9 @@ section {
 .bar svg { width: 16px; }
 strong { font: 500 14px var(--mono); }
 strong svg { color: var(--accent); }
+#views { align-self: stretch; gap: 14px; overflow-x: auto; }
+#views button { height: 100%; padding: 2px 3px 0; border-radius: 0; border-bottom: 2px solid transparent; }
+#views [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
 #output {
   flex: 1;
   margin: 0;
@@ -180,8 +183,9 @@ footer, .note {
 i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 @media (max-width: 1000px) {
-  .bar { gap: 2px; }
+  .bar, #views { gap: 2px; }
   .bar { padding: 0 6px; }
+  #views button { padding-inline: 5px; }
   kbd { display: none; }
 }
 @media (max-width: 820px) {
@@ -202,9 +206,10 @@ i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   #engine button, #run { padding: 0 10px; }
   .toolbar { display: grid; grid-template-columns: 1fr auto; }
   #run { width: 100%; }
-  .bar { font-size: 12px; }
+  .bar, #views button { font-size: 12px; }
   .bar button { padding: 0 7px; }
   .bar svg { width: 15px; }
+  #console svg { display: none; }
   #output { padding: 12px; }
   h1 { font-size: 16px; gap: 4px; }
   nav .switch button { padding: 0 6px; }
