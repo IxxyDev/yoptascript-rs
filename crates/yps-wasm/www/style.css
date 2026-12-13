@@ -144,8 +144,7 @@ section {
 .bar svg { width: 16px; }
 strong { font: 500 14px var(--mono); }
 strong svg { color: var(--accent); }
-#source { resize: none; border: 0; color: var(--text); background: var(--bg); }
-#source, #output {
+#output {
   flex: 1;
   margin: 0;
   overflow: auto;

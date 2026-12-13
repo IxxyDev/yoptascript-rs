@@ -1,3 +1,4 @@
+import { createEditor } from "./editor.js";
 import { EXAMPLES } from "./examples.js";
 
 const labels = {
@@ -18,6 +19,7 @@ const labels = {
 
 const $ = id => document.getElementById(id);
 const source = $("source");
+const editor = createEditor($("editor"));
 const examples = $("examples");
 const output = $("output");
 const run = $("run");
@@ -154,7 +156,7 @@ examples.onchange = () => {
     return;
   }
   cancel();
-  source.value = EXAMPLES[examples.selectedIndex - 1].source;
+  editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
   result = { status: "ready" };
   render();
   position();
@@ -170,7 +172,7 @@ document.addEventListener("keydown", event => {
   }
 });
 
-source.value = EXAMPLES[0].source;
+editor.setValue(EXAMPLES[0].source);
 examples.selectedIndex = 1;
 language(lang);
 execute();

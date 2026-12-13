@@ -1,0 +1,119 @@
+.yps-editor {
+  --editor-height: 24px;
+  --editor-font: 14px / var(--editor-height) var(--mono, ui-monospace, monospace);
+  --editor-pad: 10px 12px;
+  --editor-keyword: #cab0ff;
+  --editor-string: #8be4c1;
+  --editor-literal: #f7c77b;
+  --editor-function: #9bd5ff;
+  --editor-comment: #a0a9b8;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.yps-editor .yps-source,
+.yps-code,
+.yps-numbers {
+  font: var(--editor-font);
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  tab-size: 4;
+  padding: var(--editor-pad);
+  margin: 0;
+  direction: ltr;
+}
+
+.yps-gutter {
+  overflow: hidden;
+  color: var(--muted);
+  border-inline-end: 1px solid var(--line);
+  background: var(--panel);
+  text-align: end;
+}
+
+.yps-number {
+  min-width: 2ch;
+}
+
+.yps-viewport,
+.yps-mirror {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.yps-mirror {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.yps-code {
+  color: var(--text);
+  white-space: pre;
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
+}
+
+.yps-line,
+.yps-number {
+  height: var(--editor-height);
+}
+
+.yps-editor .yps-source {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  outline-offset: -2px;
+  resize: none;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.yps-source::selection {
+  color: transparent;
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.yps-line.yps-active-line {
+  background: var(--active);
+}
+
+.yps-number.yps-active-line {
+  color: var(--text);
+}
+
+.yps-token-keyword { color: var(--editor-keyword); }
+.yps-token-string { color: var(--editor-string); }
+.yps-token-literal { color: var(--editor-literal); }
+.yps-token-function { color: var(--editor-function); }
+.yps-token-comment { color: var(--editor-comment); }
+
+@media (max-width: 600px) {
+  .yps-editor {
+    --editor-font: 16px / var(--editor-height) var(--mono, ui-monospace, monospace);
+    --editor-pad: 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .yps-mirror { visibility: hidden; }
+  .yps-editor .yps-source { color: CanvasText; caret-color: CanvasText; }
+  .yps-source::selection { color: HighlightText; background: Highlight; }
+}
