@@ -10,7 +10,7 @@ The language surface tracks ES6–ES2026: closures, classes, generators, async/a
 
 > ⚠️ The language uses Russian slang/profanity for keywords. This is an engineering exercise, not the language itself; semantics mirror JavaScript.
 
-**Try it in your browser:** the WASM-powered playground (`yps-wasm` crate) runs the real lexer → parser → interpreter pipeline client-side at <https://ixxydev.github.io/yoptascript-rs/> — no install needed.
+**[Try the playground](https://ixxydev.github.io/yoptascript-rs/)** — run and stop programs locally with the interpreter or bytecode VM. Format code, jump to diagnostics, and inspect JavaScript, the AST or VM instructions. Share a link without overwriting the recipient’s draft. [Build and shortcuts](crates/yps-wasm/README.md).
 
 ## Why this exists
 

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.20.0] - 2026-12-13
+
+### Added
+
+- **Playground 2.0** — run the interpreter or bytecode VM in a Web Worker.
+  Stop a running program with the toolbar or Ctrl/Cmd + Enter. Jobs time out
+  after 10 seconds, and console output is limited to 256 KiB per run.
+- **Browser editor** — syntax highlighting, completion, inline diagnostics,
+  formatting, and light and dark themes. Inspect generated JavaScript, the AST
+  and VM disassembly without executing the program.
+- **Drafts and sharing** — restore the last local draft or share code in a URL
+  fragment. Shared programs do not run automatically or replace local drafts.
+
 ## [1.19.0] - 2026-12-12
 
 ### Fixed
