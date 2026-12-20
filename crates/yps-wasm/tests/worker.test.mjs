@@ -53,6 +53,7 @@ test("printed text cannot impersonate a runtime diagnostic", async () => {
 test("each translated lesson has a runnable starter and a working solution on both engines", async () => {
   const solve = {
     variables: code => code.replace("10", "42"),
+    conditions: code => code.replace("= 3", "= 6"),
   };
   assert.deepEqual(LESSONS.map(lesson => lesson.id), Object.keys(solve));
   for (const lesson of LESSONS) {
