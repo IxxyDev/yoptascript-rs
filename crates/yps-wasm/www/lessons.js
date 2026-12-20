@@ -88,4 +88,20 @@ export const LESSONS = [
 `,
     expected: "40\n4",
   },
+  {
+    id: "objects",
+    title: { ru: "Объекты", en: "Objects" },
+    explanation: {
+      ru: "Объект хранит именованные свойства. Через точку можно читать и менять их значения.",
+      en: "An object stores named properties. Dot notation lets you read and change their values.",
+    },
+    task: {
+      ru: "Перед выводом увеличь возраст на один год с помощью += 1.",
+      en: "Use += 1 to increase the age by one year before printing it.",
+    },
+    source: `гыы человек = { имя: "Саша", возраст: 20 };
+сказать(человек.возраст);
+`,
+    expected: "21",
+  },
 ];

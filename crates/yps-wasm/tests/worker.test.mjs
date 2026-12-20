@@ -57,6 +57,7 @@ test("each translated lesson has a runnable starter and a working solution on bo
     loops: code => code.replace("<= 3", "<= 5"),
     functions: code => code.replace("отвечаю число", "отвечаю число * 2"),
     arrays: code => code.replace("сказать(числа[2])", "числа.push(40);\nсказать(числа[3])"),
+    objects: code => code.replace("сказать(", "человек.возраст += 1;\nсказать("),
   };
   assert.deepEqual(LESSONS.map(lesson => lesson.id), Object.keys(solve));
   for (const lesson of LESSONS) {
