@@ -12,6 +12,8 @@ The language surface tracks ES6–ES2026: closures, classes, generators, async/a
 
 **[Try the playground](https://ixxydev.github.io/yoptascript-rs/)** — run and stop programs locally with the interpreter or bytecode VM. Format code, jump to diagnostics, and inspect JavaScript, the AST or VM instructions. Share a link without overwriting the recipient’s draft. [Build and shortcuts](crates/yps-wasm/README.md).
 
+New to YoptaScript? Choose **Lessons** for seven exercises in English or Russian, from variables to async/await. Edit each example and press **Check** to compare its output with the target. Your browser saves lesson progress separately from your playground draft.
+
 ## Why this exists
 
 I was contributing to [Biome](https://github.com/biomejs/biome) (a Rust-based linter/formatter for JS/TS) and wanted deeper hands-on experience with the full compiler frontend pipeline — lexer, parser, AST design, error recovery — without the complexity of full ECMAScript. YoptaScript turned out to be a perfect playground:
