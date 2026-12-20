@@ -33,4 +33,23 @@ export const LESSONS = [
 `,
     expected: "да",
   },
+  {
+    id: "loops",
+    title: { ru: "Циклы", en: "Loops" },
+    explanation: {
+      ru: "Цикл «го» повторяется, пока условие истинно. После каждого шага и++ увеличивает счётчик на один.",
+      en: "го repeats a block while the condition is true. и++ increments the counter after each step.",
+    },
+    task: {
+      ru: "Измени границу цикла, чтобы посчитать сумму чисел от 1 до 5.",
+      en: "Change the loop bound to calculate the sum of the numbers from 1 to 5.",
+    },
+    source: `гыы сумма = 0;
+го (гыы и = 1; и <= 3; и++) {
+    сумма += и;
+}
+сказать(сумма);
+`,
+    expected: "15",
+  },
 ];
