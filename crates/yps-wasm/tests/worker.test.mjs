@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initSync } from "../www/pkg/yps_wasm.js";
 import { EXAMPLES } from "../www/examples.js";
+import { LESSONS } from "../www/lessons.js";
 
 // Node cannot fetch file: URLs. Load the same wasm-pack artifact before importing the worker.
 initSync({ module: readFileSync(new URL("../www/pkg/yps_wasm_bg.wasm", import.meta.url)) });
@@ -46,5 +47,29 @@ test("printed text cannot impersonate a runtime diagnostic", async () => {
     assert.equal(result.ok, false);
     assert.match(result.text, /^песочница:3:1:\nпесочница:2:/);
     assert.match(result.diagnostic, /^песочница:2:/);
+  }
+});
+
+test("each translated lesson has a runnable starter and a working solution on both engines", async () => {
+  const solve = {
+    variables: code => code.replace("10", "42"),
+  };
+  assert.deepEqual(LESSONS.map(lesson => lesson.id), Object.keys(solve));
+  for (const lesson of LESSONS) {
+    const { id, title, explanation, task, source, expected } = lesson;
+    for (const value of [title, explanation, task]) {
+      assert.ok(value.ru && value.en, id);
+    }
+    const starter = await request("interpreter", source);
+    assert.ok(starter.ok, id + ": " + starter.text);
+    assert.notEqual(starter.text, expected + "\n", id);
+    const vmStarter = await request("vm", source);
+    assert.ok(vmStarter.ok, id + ": " + vmStarter.text);
+    assert.equal(vmStarter.text, starter.text, id);
+    for (const action of ["interpreter", "vm"]) {
+      const result = await request(action, solve[id](source));
+      assert.ok(result.ok, id + ": " + result.text);
+      assert.equal(result.text, expected + "\n", id);
+    }
   }
 });
