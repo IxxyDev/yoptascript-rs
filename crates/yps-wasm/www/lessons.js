@@ -104,4 +104,22 @@ export const LESSONS = [
 `,
     expected: "21",
   },
+  {
+    id: "async",
+    title: { ru: "Асинхронность", en: "Async/await" },
+    explanation: {
+      ru: "Функция «ассо йопта» возвращает промис. Поставь «сидетьНахуй» перед вызовом, чтобы дождаться результата.",
+      en: "ассо йопта declares an async function that returns a promise. сидетьНахуй awaits its result.",
+    },
+    task: {
+      ru: "Вместо нуля выведи результат вызова получить().",
+      en: "Call получить(), await its result and print the value instead of zero.",
+    },
+    source: `ассо йопта получить() {
+    отвечаю 42;
+}
+сказать(0);
+`,
+    expected: "42",
+  },
 ];
