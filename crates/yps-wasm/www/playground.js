@@ -33,7 +33,7 @@ const source = $("source");
 const editor = createEditor($("editor"));
 const examples = $("examples");
 const lessons = $("lessons");
-const lessonDrafts = new Map();
+const unsavedLessons = new Map();
 const output = $("output");
 const run = $("run");
 const diagnostic = $("diagnostic");
@@ -203,8 +203,7 @@ function execute() {
 function changed() {
   if (lesson) {
     result.verdict = null;
-    lessonDrafts.set(lesson.id, source.value);
-    saveState = "unsaved";
+    saveLessonDraft(source.value);
   } else {
     examples.selectedIndex = 0;
     saveState = shared === null && save("draft", source.value) ? "saved" : "unsaved";
@@ -315,13 +314,30 @@ function renderLesson() {
   $("next").hidden = lessons.selectedIndex === LESSONS.length - 1;
 }
 
-function openLesson() {
-  lesson = LESSONS[lessons.selectedIndex];
-  renderLesson();
-  openSource(lessonDrafts.get(lesson.id) ?? lesson.source, "unsaved");
+function saveLessonDraft(code) {
+  if (save("lesson-" + lesson.id, code)) {
+    unsavedLessons.delete(lesson.id);
+    saveState = "saved";
+  } else {
+    unsavedLessons.set(lesson.id, code);
+    saveState = "unsaved";
+  }
 }
 
-for (const item of LESSONS) lessons.add(new Option("", item.id));
+function openLesson() {
+  lesson = LESSONS[lessons.selectedIndex];
+  const unsaved = unsavedLessons.get(lesson.id);
+  const stored = read("lesson-" + lesson.id);
+  let state = stored === null ? "" : "saved";
+  if (!save("lesson", lesson.id) || unsaved !== undefined) state = "unsaved";
+  renderLesson();
+  openSource(unsaved ?? stored ?? lesson.source, state);
+}
+
+const lastLesson = read("lesson");
+for (const item of LESSONS) {
+  lessons.add(new Option("", item.id, false, item.id === lastLesson));
+}
 lessons.onchange = openLesson;
 $("tour").onclick = () => {
   if (lesson) {
@@ -340,7 +356,7 @@ $("next").onclick = () => {
 };
 $("reset").onclick = () => {
   if (source.value !== lesson.source && confirm(t("restart"))) {
-    lessonDrafts.delete(lesson.id);
+    saveLessonDraft(lesson.source);
     openLesson();
   }
 };
