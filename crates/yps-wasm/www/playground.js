@@ -7,6 +7,8 @@ const labels = {
   lessons: ["Уроки", "Lessons"], exit: ["Выйти", "Exit tour"],
   check: ["Проверить", "Check"], correct: ["Верно!", "Correct!"],
   retry: ["Вывод не совпадает", "Output doesn't match"],
+  passed: ["Пройдено:", "Completed:"], finished: ["Все уроки пройдены!", "All lessons complete!"],
+  sessionOnly: ["Прогресс доступен только в этой вкладке", "Progress is only available in this tab"],
   expected: ["Ожидаемый вывод:", "Expected output:"], next: ["Далее →", "Next →"],
   reset: ["Сначала", "Reset"], restart: ["Вернуть исходный код урока?", "Restore the starter code?"],
   theme: ["Сменить тему", "Toggle theme"], share: ["Поделиться", "Share"],
@@ -34,6 +36,7 @@ const editor = createEditor($("editor"));
 const examples = $("examples");
 const lessons = $("lessons");
 const unsavedLessons = new Map();
+const completed = new Set();
 const output = $("output");
 const run = $("run");
 const diagnostic = $("diagnostic");
@@ -114,7 +117,6 @@ function language(code) {
   for (const id of ["ru", "en"]) $("lang-" + id).setAttribute("aria-pressed", id === lang);
   examples.options[0].textContent = t(shared === null ? "draft" : "shared");
   EXAMPLES.forEach((item, i) => { examples.options[i + 1].textContent = item.title[lang]; });
-  LESSONS.forEach((item, i) => { lessons.options[i].textContent = (i + 1) + ". " + item.title[lang]; });
   renderLesson();
   position();
   render();
@@ -194,7 +196,7 @@ function execute() {
     result = { ...data, status: data.ok ? "done" : "error" };
     if (source.value === code) {
       markError(data.ok ? "" : (data.diagnostic ?? data.text));
-      if (lesson) result.verdict = gradeLesson(lesson, data);
+      if (lesson) checkExercise(data);
     } else inspect();
     render();
   });
@@ -308,10 +310,24 @@ function renderLesson() {
   examples.hidden = !!lesson;
   lessons.hidden = $("lesson").hidden = !lesson;
   if (!lesson) return;
+  LESSONS.forEach((item, i) => {
+    const mark = completed.has(item.id) ? "✓ " : "";
+    lessons.options[i].textContent = mark + (i + 1) + ". " + item.title[lang];
+  });
+  $("progress").textContent = completed.size === LESSONS.length
+    ? t("finished") : t("passed") + " " + completed.size + "/" + LESSONS.length;
   $("explanation").textContent = lesson.explanation[lang];
   $("task").textContent = lesson.task[lang];
   $("expected").textContent = lesson.expected;
   $("next").hidden = lessons.selectedIndex === LESSONS.length - 1;
+}
+
+function checkExercise(data) {
+  result.verdict = gradeLesson(lesson, data);
+  if (result.verdict !== "correct") return;
+  completed.add(lesson.id);
+  if (!save("passed-" + lesson.id, "1")) notice("sessionOnly");
+  renderLesson();
 }
 
 function saveLessonDraft(code) {
@@ -336,6 +352,7 @@ function openLesson() {
 
 const lastLesson = read("lesson");
 for (const item of LESSONS) {
+  if (read("passed-" + item.id) === "1") completed.add(item.id);
   lessons.add(new Option("", item.id, false, item.id === lastLesson));
 }
 lessons.onchange = openLesson;

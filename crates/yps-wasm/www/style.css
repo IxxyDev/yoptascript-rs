@@ -123,7 +123,8 @@ aside {
 #feedback.correct { color: var(--accent); }
 #feedback.retry, #feedback.error { color: var(--red); }
 #expected { white-space: pre; font: 14px/1.5 var(--mono); color: var(--text); }
-#reset { margin-left: auto; }
+.steps { display: flex; margin-left: auto; gap: 8px; }
+#progress { font-size: 13px; }
 #next { color: var(--accent); background: var(--active); }
 .picker { position: relative; padding: 0; min-width: 0; }
 .picker svg { position: absolute; pointer-events: none; left: 13px; }
