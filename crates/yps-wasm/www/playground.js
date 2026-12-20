@@ -267,14 +267,18 @@ examples.onchange = () => {
     examples.selectedIndex = 0;
     return;
   }
+  openSource(EXAMPLES[examples.selectedIndex - 1].source, shared === null ? "" : "unsaved");
+};
+
+function openSource(code, state) {
   cancel();
-  editor.setValue(EXAMPLES[examples.selectedIndex - 1].source);
-  saveState = shared === null ? "" : "unsaved";
+  editor.setValue(code);
+  saveState = state;
   result = { status: "ready" };
   markError("");
   selectView("console");
   position();
-};
+}
 source.oninput = changed;
 document.addEventListener("selectionchange", position);
 run.onclick = execute;
