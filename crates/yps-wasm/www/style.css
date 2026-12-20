@@ -121,7 +121,7 @@ aside {
 #task { color: var(--text); font-weight: 500; margin-top: 4px; }
 .goal { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 #expected { white-space: pre; font: 14px/1.5 var(--mono); color: var(--text); }
-#next { margin-left: auto; }
+#reset { margin-left: auto; }
 #next { color: var(--accent); background: var(--active); }
 .picker { position: relative; padding: 0; min-width: 0; }
 .picker svg { position: absolute; pointer-events: none; left: 13px; }

@@ -6,6 +6,7 @@ const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
   lessons: ["Уроки", "Lessons"], exit: ["Выйти", "Exit tour"],
   expected: ["Ожидаемый вывод:", "Expected output:"], next: ["Далее →", "Next →"],
+  reset: ["Сначала", "Reset"], restart: ["Вернуть исходный код урока?", "Restore the starter code?"],
   theme: ["Сменить тему", "Toggle theme"], share: ["Поделиться", "Share"],
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
   run: ["Запустить", "Run"], stop: ["Стоп", "Stop"], format: ["Форматировать", "Format"],
@@ -329,6 +330,12 @@ $("next").onclick = () => {
   lessons.selectedIndex++;
   openLesson();
   if ($("next").hidden) lessons.focus();
+};
+$("reset").onclick = () => {
+  if (source.value !== lesson.source && confirm(t("restart"))) {
+    lessonDrafts.delete(lesson.id);
+    openLesson();
+  }
 };
 source.oninput = changed;
 document.addEventListener("selectionchange", position);
