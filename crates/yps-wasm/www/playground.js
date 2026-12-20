@@ -1,8 +1,11 @@
 import { createEditor } from "./editor.js";
 import { EXAMPLES } from "./examples.js";
+import { LESSONS } from "./lessons.js";
 
 const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
+  lessons: ["Уроки", "Lessons"], exit: ["Выйти", "Exit tour"],
+  expected: ["Ожидаемый вывод:", "Expected output:"], next: ["Далее →", "Next →"],
   theme: ["Сменить тему", "Toggle theme"], share: ["Поделиться", "Share"],
   engine: ["Движок", "Engine"], interpreter: ["Интерпретатор", "Interpreter"],
   run: ["Запустить", "Run"], stop: ["Стоп", "Stop"], format: ["Форматировать", "Format"],
@@ -26,6 +29,8 @@ const $ = id => document.getElementById(id);
 const source = $("source");
 const editor = createEditor($("editor"));
 const examples = $("examples");
+const lessons = $("lessons");
+const lessonDrafts = new Map();
 const output = $("output");
 const run = $("run");
 const diagnostic = $("diagnostic");
@@ -50,6 +55,8 @@ let engine = "interpreter";
 let view = "console";
 let saveState = shared !== null ? "unsaved" : draft !== null ? "saved" : "";
 let result = { status: "ready" };
+let lesson;
+let playground;
 let inspection;
 let job;
 let debounce;
@@ -102,6 +109,8 @@ function language(code) {
   for (const id of ["ru", "en"]) $("lang-" + id).setAttribute("aria-pressed", id === lang);
   examples.options[0].textContent = t(shared === null ? "draft" : "shared");
   EXAMPLES.forEach((item, i) => { examples.options[i + 1].textContent = item.title[lang]; });
+  LESSONS.forEach((item, i) => { lessons.options[i].textContent = (i + 1) + ". " + item.title[lang]; });
+  renderLesson();
   position();
   render();
 }
@@ -185,8 +194,13 @@ function execute() {
 }
 
 function changed() {
-  examples.selectedIndex = 0;
-  saveState = shared === null && save("draft", source.value) ? "saved" : "unsaved";
+  if (lesson) {
+    lessonDrafts.set(lesson.id, source.value);
+    saveState = "unsaved";
+  } else {
+    examples.selectedIndex = 0;
+    saveState = shared === null && save("draft", source.value) ? "saved" : "unsaved";
+  }
   markError("");
   inspection = { status: "loading" };
   if (result.status !== "running") {
@@ -278,7 +292,44 @@ function openSource(code, state) {
   markError("");
   selectView("console");
   position();
+  inspect();
 }
+
+function renderLesson() {
+  $("tour").setAttribute("aria-expanded", !!lesson);
+  $("tour").querySelector("span").textContent = t(lesson ? "exit" : "lessons");
+  examples.hidden = !!lesson;
+  lessons.hidden = $("lesson").hidden = !lesson;
+  if (!lesson) return;
+  $("explanation").textContent = lesson.explanation[lang];
+  $("task").textContent = lesson.task[lang];
+  $("expected").textContent = lesson.expected;
+  $("next").hidden = lessons.selectedIndex === LESSONS.length - 1;
+}
+
+function openLesson() {
+  lesson = LESSONS[lessons.selectedIndex];
+  renderLesson();
+  openSource(lessonDrafts.get(lesson.id) ?? lesson.source, "unsaved");
+}
+
+for (const item of LESSONS) lessons.add(new Option("", item.id));
+lessons.onchange = openLesson;
+$("tour").onclick = () => {
+  if (lesson) {
+    lesson = null;
+    renderLesson();
+    openSource(playground.code, playground.saveState);
+  } else {
+    playground = { code: source.value, saveState };
+    openLesson();
+  }
+};
+$("next").onclick = () => {
+  lessons.selectedIndex++;
+  openLesson();
+  if ($("next").hidden) lessons.focus();
+};
 source.oninput = changed;
 document.addEventListener("selectionchange", position);
 run.onclick = execute;

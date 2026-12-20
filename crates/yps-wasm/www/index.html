@@ -30,11 +30,16 @@
   </header>
   <main>
     <div class="toolbar">
-      <label class="picker">
+      <button id="tour" aria-controls="lesson" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v5q6 5 12 0v-5M22 9v7"/></svg>
+        <span></span>
+      </button>
+      <div class="picker">
         <svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
         <select id="examples" data-label="examples"></select>
+        <select id="lessons" data-label="lessons" hidden></select>
         <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-      </label>
+      </div>
       <button id="share" data-label="share">
         <svg viewBox="0 0 24 24"><path d="m10 14 4-4M7 10l-3 3a5 5 0 0 0 7 7l3-3m3-3 3-3a5 5 0 0 0-7-7l-3 3"/></svg>
         <span data-text="share"></span>
@@ -49,6 +54,17 @@
         <span></span><kbd></kbd>
       </button>
     </div>
+    <aside id="lesson" data-label="lessons" hidden>
+      <div aria-live="polite">
+        <div id="explanation"></div>
+        <div id="task"></div>
+      </div>
+      <div class="goal">
+        <span data-text="expected"></span>
+        <code id="expected"></code>
+        <button id="next" data-text="next"></button>
+      </div>
+    </aside>
     <div class="workspace">
       <section>
         <div class="bar">

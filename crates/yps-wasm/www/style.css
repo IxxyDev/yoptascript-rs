@@ -104,6 +104,25 @@ main {
   min-height: 530px;
 }
 .toolbar { padding: 22px 0 18px; gap: 14px; }
+#tour { color: var(--accent); height: 42px; border: 1px solid var(--line); }
+#tour[aria-expanded="true"] { background: var(--active); }
+aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 18px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+}
+#task { color: var(--text); font-weight: 500; margin-top: 4px; }
+.goal { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#expected { white-space: pre; font: 14px/1.5 var(--mono); color: var(--text); }
+#next { margin-left: auto; }
+#next { color: var(--accent); background: var(--active); }
 .picker { position: relative; padding: 0; min-width: 0; }
 .picker svg { position: absolute; pointer-events: none; left: 13px; }
 .picker svg:last-child { left: auto; right: 12px; width: 15px; }
@@ -211,25 +230,30 @@ i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .bar { padding: 0 6px; }
   #views button { padding-inline: 5px; }
   kbd, #share span { display: none; }
+  .toolbar { gap: 8px; }
+  aside { grid-template-columns: 1fr; gap: 8px; }
 }
 @media (max-width: 820px) {
   header { height: 56px; }
   h1 span, nav a span { display: none; }
   nav { gap: 4px; }
   main { height: auto; }
-  .toolbar { padding: 12px 0; gap: 8px; flex-wrap: wrap; }
+  .toolbar { padding: 12px 0; flex-wrap: wrap; }
   .workspace { grid-template-columns: 100%; grid-template-rows: minmax(300px, 52dvh) minmax(260px, 44dvh); gap: 12px; }
   .bar { min-height: 45px; }
   .note { justify-content: center; padding: 10px 0; text-align: center; }
 }
-@media (max-width: 650px) {
+@media (max-width: 760px) {
   select { width: 100%; }
-  #share { width: 42px; justify-self: end; }
-  #engine { margin: 0; }
+  .picker { flex: 1 1 45%; }
+  #share { width: 42px; }
+  #engine { margin: 0; flex: 1 1 50%; }
   #interpreter { flex: 1; }
   #engine button, #run { padding: 0 10px; }
-  .toolbar { display: grid; grid-template-columns: 1fr auto; }
-  #run { width: 100%; }
+  #tour svg { display: none; }
+  aside { font-size: 13px; padding: 10px 12px; margin-bottom: 12px; }
+}
+@media (max-width: 650px) {
   .bar, #views button { font-size: 12px; }
   .bar button { padding: 0 7px; }
   .bar svg { width: 15px; }
