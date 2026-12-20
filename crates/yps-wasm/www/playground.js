@@ -1,10 +1,12 @@
 import { createEditor } from "./editor.js";
 import { EXAMPLES } from "./examples.js";
-import { LESSONS } from "./lessons.js";
+import { LESSONS, gradeLesson } from "./lessons.js";
 
 const labels = {
   dictionary: ["Словарь", "Dictionary"], examples: ["Примеры", "Examples"],
   lessons: ["Уроки", "Lessons"], exit: ["Выйти", "Exit tour"],
+  check: ["Проверить", "Check"], correct: ["Верно!", "Correct!"],
+  retry: ["Вывод не совпадает", "Output doesn't match"],
   expected: ["Ожидаемый вывод:", "Expected output:"], next: ["Далее →", "Next →"],
   reset: ["Сначала", "Reset"], restart: ["Вернуть исходный код урока?", "Restore the starter code?"],
   theme: ["Сменить тему", "Toggle theme"], share: ["Поделиться", "Share"],
@@ -83,7 +85,9 @@ function render() {
   const { status, text, ms } = current;
   const running = result.status === "running";
   run.classList.toggle("running", running);
-  run.querySelector("span").textContent = t(running ? "stop" : "run");
+  run.querySelector("span").textContent = t(running ? "stop" : lesson ? "check" : "run");
+  $("feedback").textContent = result.verdict ? t(result.verdict) : "";
+  $("feedback").className = result.verdict ?? "";
   $("format").disabled = running;
   for (const button of document.querySelectorAll("#engine button, #views button")) button.disabled = running;
   $("clear").hidden = view !== "console";
@@ -188,14 +192,17 @@ function execute() {
   markError("");
   request(engine, (data, code) => {
     result = { ...data, status: data.ok ? "done" : "error" };
+    if (source.value === code) {
+      markError(data.ok ? "" : (data.diagnostic ?? data.text));
+      if (lesson) result.verdict = gradeLesson(lesson, data);
+    } else inspect();
     render();
-    if (source.value === code) markError(data.ok ? "" : (data.diagnostic ?? data.text));
-    else inspect();
   });
 }
 
 function changed() {
   if (lesson) {
+    result.verdict = null;
     lessonDrafts.set(lesson.id, source.value);
     saveState = "unsaved";
   } else {

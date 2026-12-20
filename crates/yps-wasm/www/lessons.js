@@ -123,3 +123,8 @@ export const LESSONS = [
     expected: "42",
   },
 ];
+
+export function gradeLesson(lesson, result) {
+  if (!result.ok) return "error";
+  return result.text === lesson.expected + "\n" ? "correct" : "retry";
+}

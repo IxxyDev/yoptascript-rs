@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initSync } from "../www/pkg/yps_wasm.js";
 import { EXAMPLES } from "../www/examples.js";
-import { LESSONS } from "../www/lessons.js";
+import { LESSONS, gradeLesson } from "../www/lessons.js";
 
 // Node cannot fetch file: URLs. Load the same wasm-pack artifact before importing the worker.
 initSync({ module: readFileSync(new URL("../www/pkg/yps_wasm_bg.wasm", import.meta.url)) });
@@ -68,7 +68,7 @@ test("each translated lesson has a runnable starter and a working solution on bo
     }
     const starter = await request("interpreter", source);
     assert.ok(starter.ok, id + ": " + starter.text);
-    assert.notEqual(starter.text, expected + "\n", id);
+    assert.equal(gradeLesson(lesson, starter), "retry", id);
     const vmStarter = await request("vm", source);
     assert.ok(vmStarter.ok, id + ": " + vmStarter.text);
     assert.equal(vmStarter.text, starter.text, id);
@@ -76,6 +76,15 @@ test("each translated lesson has a runnable starter and a working solution on bo
       const result = await request(action, solve[id](source));
       assert.ok(result.ok, id + ": " + result.text);
       assert.equal(result.text, expected + "\n", id);
+      assert.equal(gradeLesson(lesson, result), "correct", id);
     }
+  }
+});
+
+test("grading requires a successful run and exactly the requested lines", () => {
+  const lesson = { expected: "12\n18" };
+  assert.equal(gradeLesson(lesson, { ok: false, text: "12\n18\n" }), "error");
+  for (const text of ["", "12 18\n", "12\n18\n\n", "12\n18 \n"]) {
+    assert.equal(gradeLesson(lesson, { ok: true, text }), "retry");
   }
 });
