@@ -52,4 +52,23 @@ export const LESSONS = [
 `,
     expected: "15",
   },
+  {
+    id: "functions",
+    title: { ru: "Функции", en: "Functions" },
+    explanation: {
+      ru: "«йопта» объявляет функцию, а «отвечаю» возвращает результат.",
+      en: "йопта declares a function with parameters. отвечаю returns a result to the caller.",
+    },
+    task: {
+      ru: "Измени тело функции, чтобы она возвращала удвоенное число.",
+      en: "Change the function body so it returns twice the given number.",
+    },
+    source: `йопта удвоить(число) {
+    отвечаю число;
+}
+сказать(удвоить(6));
+сказать(удвоить(9));
+`,
+    expected: "12\n18",
+  },
 ];
