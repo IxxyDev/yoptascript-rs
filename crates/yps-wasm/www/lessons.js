@@ -71,4 +71,21 @@ export const LESSONS = [
 `,
     expected: "12\n18",
   },
+  {
+    id: "arrays",
+    title: { ru: "Массивы", en: "Arrays" },
+    explanation: {
+      ru: "Массив хранит список значений. Индексы начинаются с нуля, а метод .push(значение) добавляет элемент в конец.",
+      en: "An array stores a list of values. Indices start at zero, and .push(value) appends an element.",
+    },
+    task: {
+      ru: "Добавь в массив число 40 с помощью push. Выведи последний элемент и длину массива.",
+      en: "Append 40 to the array using push. Print the last element and the array length.",
+    },
+    source: `гыы числа = [10, 20, 30];
+сказать(числа[2]);
+сказать(числа.length);
+`,
+    expected: "40\n4",
+  },
 ];
